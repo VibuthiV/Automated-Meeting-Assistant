@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description"
+        content="AI Meeting Automator — Autonomous meeting bot that joins, records, transcribes, and extracts insights from your meetings.">
+    <title>AI Meeting Automator</title>
+
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap"
+        rel="stylesheet">
+
+    <!-- Socket.IO Client -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.min.js"></script>
+
+    <!-- Stylesheet -->
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+
+<body>
+
+    <!-- ═══════════════════════════════════════════════════════ -->
+    <!-- Background Ambient Glow Effects                        -->
+    <!-- ═══════════════════════════════════════════════════════ -->
+    <div class="bg-glow bg-glow-1" aria-hidden="true"></div>
+    <div class="bg-glow bg-glow-2" aria-hidden="true"></div>
+    <div class="bg-glow bg-glow-3" aria-hidden="true"></div>
+
+    <!-- ═══════════════════════════════════════════════════════ -->
+    <!-- Main Container                                         -->
+    <!-- ═══════════════════════════════════════════════════════ -->
+    <div class="container">
+
+        <!-- Header -->
+        <header class="header">
+            <div class="header-icon">
+                <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
+                    <defs>
+                        <linearGradient id="logo-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" style="stop-color:#6366f1" />
+                            <stop offset="100%" style="stop-color:#8b5cf6" />
+                        </linearGradient>
+                    </defs>
+                    <rect width="36" height="36" rx="10" fill="url(#logo-grad)" />
+                    <path d="M10 18 L14 22 L26 13" stroke="white" stroke-width="3" stroke-linecap="round"
+                        stroke-linejoin="round" fill="none" />
+                </svg>
+            </div>
+            <div>
+                <h1 id="app-title">AI Meeting Automator</h1>
+                <p class="header-subtitle">Autonomous meeting bot — join, record, transcribe, extract insights</p>
+            </div>
+        </header>
+
+        <!-- ═══════════════════════════════════════════════════ -->
+        <!-- Section 1: Meeting Input                           -->
+        <!-- ═══════════════════════════════════════════════════ -->
+        <section class="card card-input" id="input-section">
+            <div class="card-header">
+                <span class="card-icon">🚀</span>
+                <h2>Start a Meeting Bot</h2>
+            </div>
+
+            <!-- Mode Selector -->
+            <div class="mode-selector" style="display: flex; gap: 8px; margin-bottom: 24px;">
+                <button type="button" class="platform-btn active" id="mode-url" style="flex: 1; padding: 10px;">🌐
+                    Meeting URL</button>
+                <button type="button" class="platform-btn" id="mode-local" style="flex: 1; padding: 10px;">📁 Local
+                    Upload</button>
+            </div>
+
+            <form id="bot-form" autocomplete="off">
+                <div id="url-inputs">
+                    <!-- Meeting URL -->
+                    <div class="form-group">
+                        <label for="meeting-url">Meeting URL</label>
+                        <input type="url" id="meeting-url" placeholder="Paste your meeting link here..." required
+                            spellcheck="false">
+                    </div>
+
+                    <!-- Platform Selector -->
+                    <div class="form-group">
+                        <label>Platform</label>
+                        <div class="platform-selector" id="platform-selector">
+                            <button type="button" class="platform-btn active" data-platform="meet" id="btn-meet">
+                                <span class="platform-icon">📹</span>
+                                <span>Google Meet</span>
+                            </button>
+                            <button type="button" class="platform-btn" data-platform="zoom" id="btn-zoom">
+                                <span class="platform-icon">🔵</span>
+                                <span>Zoom</span>
+                            </button>
+                            <button type="button" class="platform-btn" data-platform="teams" id="btn-teams">
+                                <span class="platform-icon">🟣</span>
+                                <span>Teams</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="local-inputs" style="display: none;">
+                    <div class="form-group">
+                        <label for="local-file">Audio / Video File</label>
+                        <input type="file" id="local-file" accept="audio/*,video/*"
+                            style="width: 100%; padding: 12px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; color: #f1f5f9; font-family: inherit; cursor: pointer;">
+                    </div>
+                </div>
+
+                <!-- Run Button -->
+                <button type="submit" class="btn-run" id="btn-run">
+                    <span class="btn-run-text">Run Bot</span>
+                    <span class="btn-run-icon">→</span>
+                </button>
+            </form>
+        </section>
+
+        <!-- ═══════════════════════════════════════════════════ -->
+        <!-- Section 2: Live Status Log                         -->
+        <!-- ═══════════════════════════════════════════════════ -->
+        <section class="card card-status hidden" id="status-section">
+            <div class="card-header">
+                <span class="card-icon">📡</span>
+                <h2>Live Status</h2>
+                <span class="status-badge" id="overall-badge">In Progress</span>
+            </div>
+
+            <div class="status-timeline" id="status-timeline">
+                <!-- Steps are rendered by JavaScript -->
+                <div class="status-step" data-step="joining" id="step-joining">
+                    <div class="step-indicator">
+                        <div class="step-dot"></div>
+                        <div class="step-line"></div>
+                    </div>
+                    <div class="step-content">
+                        <div class="step-title">Joining Meeting</div>
+                        <div class="step-message">Waiting to start...</div>
+                    </div>
+                </div>
+
+                <div class="status-step" data-step="recording" id="step-recording">
+                    <div class="step-indicator">
+                        <div class="step-dot"></div>
+                        <div class="step-line"></div>
+                    </div>
+                    <div class="step-content">
+                        <div class="step-title">Recording Audio</div>
+                        <div class="step-message">Waiting...</div>
+                    </div>
+                </div>
+
+                <div class="status-step" data-step="waiting" id="step-waiting">
+                    <div class="step-indicator">
+                        <div class="step-dot"></div>
+                        <div class="step-line"></div>
+                    </div>
+                    <div class="step-content">
+                        <div class="step-title">Meeting in Progress</div>
+                        <div class="step-message">Waiting...</div>
+                    </div>
+                </div>
+
+                <div class="status-step" data-step="transcribing" id="step-transcribing">
+                    <div class="step-indicator">
+                        <div class="step-dot"></div>
+                        <div class="step-line"></div>
+                    </div>
+                    <div class="step-content">
+                        <div class="step-title">Transcribing Audio</div>
+                        <div class="step-message">Waiting...</div>
+                    </div>
+                </div>
+
+                <div class="status-step" data-step="extracting" id="step-extracting">
+                    <div class="step-indicator">
+                        <div class="step-dot"></div>
+                        <div class="step-line"></div>
+                    </div>
+                    <div class="step-content">
+                        <div class="step-title">Extracting Insights</div>
+                        <div class="step-message">Waiting...</div>
+                    </div>
+                </div>
+
+                <div class="status-step" data-step="reporting" id="step-reporting">
+                    <div class="step-indicator">
+                        <div class="step-dot"></div>
+                        <div class="step-line"></div>
+                    </div>
+                    <div class="step-content">
+                        <div class="step-title">Generating Reports</div>
+                        <div class="step-message">Waiting...</div>
+                    </div>
+                </div>
+
+                <div class="status-step" data-step="calendar" id="step-calendar">
+                    <div class="step-indicator">
+                        <div class="step-dot"></div>
+                    </div>
+                    <div class="step-content">
+                        <div class="step-title">Calendar Sync</div>
+                        <div class="step-message">Waiting...</div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ═══════════════════════════════════════════════════ -->
+        <!-- Section 3: Results                                 -->
+        <!-- ═══════════════════════════════════════════════════ -->
+        <!-- ═══════════════════════════════════════════════════ -->
+        <!-- Section 3: Results                                 -->
+        <!-- ═══════════════════════════════════════════════════ -->
+        <section class="card card-results hidden" id="results-section">
+            <div class="card-header">
+                <span class="card-icon">✨</span>
+                <h2>Meeting Insights</h2>
+            </div>
+
+            <!-- Meeting Summary (NEW) -->
+            <div class="result-group" id="group-summary">
+                <div class="result-group-header">
+                    <span class="result-emoji">📋</span>
+                    <h3>Meeting Summary</h3>
+                </div>
+                <div class="result-summary-box" id="summary-text">
+                    <p class="empty-state">No summary available</p>
+                </div>
+            </div>
+
+            <!-- Participants (NEW) -->
+            <div class="result-group" id="group-participants">
+                <div class="result-group-header">
+                    <span class="result-emoji">👥</span>
+                    <h3>Participants</h3>
+                    <span class="result-count" id="count-participants">0</span>
+                </div>
+                <div class="participants-list" id="list-participants">
+                    <p class="empty-state">No participants found</p>
+                </div>
+            </div>
+
+            <!-- Deadlines -->
+            <div class="result-group" id="group-deadlines">
+                <div class="result-group-header">
+                    <span class="result-emoji">📅</span>
+                    <h3>Deadlines</h3>
+                    <span class="result-count" id="count-deadlines">0</span>
+                </div>
+                <div class="result-list" id="list-deadlines">
+                    <p class="empty-state">No deadlines found</p>
+                </div>
+            </div>
+
+            <!-- Action Items -->
+            <div class="result-group" id="group-action-items">
+                <div class="result-group-header">
+                    <span class="result-emoji">✅</span>
+                    <h3>Action Items</h3>
+                    <span class="result-count" id="count-action-items">0</span>
+                </div>
+                <div class="result-list" id="list-action-items">
+                    <p class="empty-state">No action items found</p>
+                </div>
+            </div>
+
+            <!-- Decisions -->
+            <div class="result-group" id="group-decisions">
+                <div class="result-group-header">
+                    <span class="result-emoji">🎯</span>
+                    <h3>Decisions Made</h3>
+                    <span class="result-count" id="count-decisions">0</span>
+                </div>
+                <div class="result-list" id="list-decisions">
+                    <p class="empty-state">No decisions found</p>
+                </div>
+            </div>
+
+            <!-- Key Topics -->
+            <div class="result-group" id="group-key-topics">
+                <div class="result-group-header">
+                    <span class="result-emoji">📌</span>
+                    <h3>Key Topics</h3>
+                    <span class="result-count" id="count-key-topics">0</span>
+                </div>
+                <div class="result-list" id="list-key-topics">
+                    <p class="empty-state">No key topics found</p>
+                </div>
+            </div>
+
+            <!-- Follow-ups -->
+            <div class="result-group" id="group-follow-ups">
+                <div class="result-group-header">
+                    <span class="result-emoji">🔄</span>
+                    <h3>Follow-ups</h3>
+                    <span class="result-count" id="count-follow-ups">0</span>
+                </div>
+                <div class="result-list" id="list-follow-ups">
+                    <p class="empty-state">No follow-ups found</p>
+                </div>
+            </div>
+
+            <!-- Risks Mentioned (NEW) -->
+            <div class="result-group" id="group-risks">
+                <div class="result-group-header">
+                    <span class="result-emoji">⚠️</span>
+                    <h3>Risks Mentioned</h3>
+                    <span class="result-count" id="count-risks">0</span>
+                </div>
+                <div class="result-list" id="list-risks">
+                    <p class="empty-state">No risks mentioned</p>
+                </div>
+            </div>
+
+            <!-- Transcript (Collapsible) -->
+            <div class="result-group result-group-transcript" id="group-transcript">
+                <div class="result-group-header transcript-toggle" id="transcript-toggle">
+                    <span class="result-emoji">📝</span>
+                    <h3>Full Transcript</h3>
+                    <span class="toggle-icon" id="toggle-icon">▶</span>
+                </div>
+                <div class="transcript-body hidden" id="transcript-body">
+                    <p class="transcript-text" id="transcript-text">
+                        No transcript available
+                    </p>
+                </div>
+            </div>
+        </section>
+
+        <!-- ═══════════════════════════════════════════════════ -->
+        <!-- Section 4: Downloads + Calendar                    -->
+        <!-- ═══════════════════════════════════════════════════ -->
+        <section class="card card-downloads hidden" id="downloads-section">
+            <div class="card-header">
+                <span class="card-icon">📥</span>
+                <h2>Downloads & Calendar</h2>
+            </div>
+
+            <div class="download-buttons">
+                <a href="/download/pdf" class="btn-download btn-pdf" id="btn-download-pdf">
+                    <span class="download-icon">📄</span>
+                    <div>
+                        <span class="download-title">Download PDF</span>
+                        <span class="download-sub">Formatted meeting report</span>
+                    </div>
+                </a>
+                <a href="/download/docx" class="btn-download btn-docx" id="btn-download-docx">
+                    <span class="download-icon">📝</span>
+                    <div>
+                        <span class="download-title">Download Word</span>
+                        <span class="download-sub">.docx meeting report</span>
+                    </div>
+                </a>
+            </div>
+
+            <!-- Richer calendar status (NEW) -->
+            <div class="calendar-status" id="calendar-status">
+                <span class="calendar-icon">📅</span>
+                <div class="calendar-details">
+                    <span id="calendar-message">Calendar sync status will appear here</span>
+                    <!-- Deadline items added -->
+                    <div id="calendar-deadlines-added" class="calendar-sub-list hidden">
+                        <strong>Deadlines added:</strong>
+                        <ul id="list-calendar-deadlines"></ul>
+                    </div>
+                    <!-- Action items added -->
+                    <div id="calendar-actions-added" class="calendar-sub-list hidden">
+                        <strong>Action items added:</strong>
+                        <ul id="list-calendar-actions"></ul>
+                    </div>
+                    <!-- Skipped -->
+                    <div id="calendar-skipped" class="calendar-sub-list hidden">
+                        <strong>Skipped:</strong>
+                        <ul id="list-calendar-skipped"></ul>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+    </div><!-- end .container -->
+
+    <!-- Main App Script (loaded after DOM so all elements exist) -->
+    <script src="/static/script.js"></script>
+
+</body>
+</html>

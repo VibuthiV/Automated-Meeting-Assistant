@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+.eggs/
+venv/
+env/
+.venv/
+
+# Environment variables (contains API keys!)
+.env
+
+# Browser session data
+session/
+
+# Recordings (large binary files)
+recordings/
+
+# Generated reports (PDFs/Docx — regenerated on each run)
+reports/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Logs
+*.log

@@ -1,0 +1,44 @@
+# =============================================================
+# AI Meeting Automator — Requirements
+# =============================================================
+# All dependencies are free and open-source.
+# Install with:  pip install -r requirements.txt
+# =============================================================
+
+# --- Web Framework & Real-time Communication ---
+Flask==3.1.1
+Flask-SocketIO==5.5.1
+# eventlet is the async driver for Flask-SocketIO on Windows
+eventlet==0.39.1
+
+# --- Browser Automation ---
+# After pip install, run:  playwright install chromium
+playwright==1.52.0
+
+# --- Audio Recording (WASAPI Loopback on Windows) ---
+PyAudioWPatch==0.2.12.7
+
+# --- Speech-to-Text (Local Whisper) ---
+# This will also install torch — first install may take a while
+openai-whisper==20240930
+
+# --- LLM Interaction (Ollama runs as a separate service) ---
+# We use the official Ollama Python client to talk to the local server
+# Install Ollama separately: https://ollama.com/download
+# Then pull the model:  ollama pull mistral
+ollama==0.5.1
+
+# --- Google Calendar Integration ---
+google-api-python-client==2.170.0
+google-auth-httplib2==0.2.0
+google-auth-oauthlib==1.2.1
+
+# --- Report Generation ---
+reportlab==4.4.0
+python-docx==1.1.2
+
+# --- Utility ---
+# For silence detection during recording
+numpy==2.2.6
+groq>=0.18.0
+python-dotenv>=1.0.1
