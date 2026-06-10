@@ -1,0 +1,125 @@
+@import "tailwindcss";
+
+:root {
+  --background: #ffffff;
+  --foreground: #1d1d1f;
+  
+  --muted: #7a7a7a;
+  --muted-foreground: #7a7a7a;
+  
+  --card: #ffffff;
+  --card-foreground: #1d1d1f;
+  --card-border: #e0e0e0;
+  
+  --primary: #0066cc;
+  --primary-foreground: #ffffff;
+  
+  --accent: #0066cc;
+  --accent-light: #f5f5f7;
+  
+  --success: #16a34a;
+  --success-light: #f0fdf4;
+  
+  --error: #dc2626;
+  --error-light: #fef2f2;
+
+  --warning: #d97706;
+  --warning-light: #fffbeb;
+  
+  /* Apple Design Tokens */
+  --apple-ink: #1d1d1f;
+  --apple-canvas: #ffffff;
+  --apple-parchment: #f5f5f7;
+  --apple-pearl: #fafafc;
+  --apple-divider-soft: #f0f0f0;
+  --apple-hairline: #e0e0e0;
+  
+  --radius-outer: 18px; /* rounded.lg: 18px */
+  --radius-inner: 11px; /* rounded.md: 11px */
+  --radius-sm: 8px; /* rounded.sm: 8px */
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-card-border: var(--card-border);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-light: var(--accent-light);
+  --color-success: var(--success);
+  --color-success-light: var(--success-light);
+  --color-error: var(--error);
+  --color-error-light: var(--error-light);
+  --color-warning: var(--warning);
+  --color-warning-light: var(--warning-light);
+  
+  --color-apple-ink: var(--apple-ink);
+  --color-apple-canvas: var(--apple-canvas);
+  --color-apple-parchment: var(--apple-parchment);
+  --color-apple-pearl: var(--apple-pearl);
+  --color-apple-divider-soft: var(--apple-divider-soft);
+  --color-apple-hairline: var(--apple-hairline);
+  
+  --font-sans: "SF Pro Text", -apple-system, BlinkMacSystemFont, system-ui, Inter, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-display: "SF Pro Display", -apple-system, BlinkMacSystemFont, system-ui, Inter, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  
+  --radius-outer: var(--radius-outer);
+  --radius-inner: var(--radius-inner);
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 17px;
+  line-height: 1.47;
+  letter-spacing: -0.374px;
+  min-height: 100dvh;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-display);
+  letter-spacing: -0.015em; /* Apple-tight display letter spacing */
+  color: var(--apple-ink);
+  font-weight: 600;
+}
+
+/* Custom styles for professional scrollbars matching Apple style */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--apple-hairline);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted-foreground);
+}
+
+/* Custom shadow exclusively for product rendering surfaces */
+.shadow-apple-product {
+  box-shadow: 3px 5px 30px rgba(0, 0, 0, 0.22);
+}
+
+/* Click scale micro-interaction */
+.apple-active-scale {
+  transition: transform 0.1s ease;
+}
+.apple-active-scale:active {
+  transform: scale(0.95);
+}
+

@@ -1,0 +1,9 @@
+{
+  "files": [
+    "src/app/page.tsx"
+  ],
+  "insertBefore": "<!-- Variants: insert below this line -->",
+  "commentSyntax": "jsx",
+  "styleMode": "scoped",
+  "cspChecked": true
+}
