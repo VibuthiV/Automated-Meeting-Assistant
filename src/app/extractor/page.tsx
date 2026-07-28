@@ -137,6 +137,7 @@ export default function Extractor() {
   const [meetingUrl, setMeetingUrl] = useState("");
   const [localFile, setLocalFile] = useState<File | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [meetingType, setMeetingType] = useState<"corporate" | "preplacement" | "academic" | "client" | "auto">("corporate");
   
   // Pipeline status
   const [running, setRunning] = useState(false);
@@ -144,18 +145,37 @@ export default function Extractor() {
   const [error, setError] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<Record<string, StepState>>(INITIAL_TIMELINE);
   const [calendarSyncDetails, setCalendarSyncDetails] = useState<SyncMessage | null>(null);
+  const [backendOffline, setBackendOffline] = useState(false);
   
   // Results
   const [results, setResults] = useState<Results | null>(null);
   const [hasPdf, setHasPdf] = useState(false);
   const [hasDocx, setHasDocx] = useState(false);
   const [isTranscriptOpen, setIsTranscriptOpen] = useState(false);
-  
+
+  // Live transcript chunks received during recording
+  interface LiveChunk {
+    chunk_index: number;
+    text: string;
+    start_time: number;
+    end_time: number;
+    word_count: number;
+  }
+  const [liveChunks, setLiveChunks] = useState<LiveChunk[]>([]);
+  const liveTranscriptBottomRef = useRef<HTMLDivElement>(null);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const fetchFailCountRef = useRef(0);
+  const fetchFailLoggedRef = useRef(false);
 
   // Initialize Socket.IO connection
   useEffect(() => {
-    const socketInstance = io({
+    // Connect directly to the Flask port (5000) in dev mode to bypass Next.js dev proxy resets
+    const isDev = typeof window !== "undefined" && window.location.port === "3000";
+    const socketUrl = isDev
+      ? `${window.location.protocol}//${window.location.hostname}:5000`
+      : "";
+    const socketInstance = io(socketUrl, {
       transports: ["polling", "websocket"]
     });
 
@@ -210,17 +230,53 @@ export default function Extractor() {
     });
 
     // Sync state on fresh load / reconnect
-    socketInstance.on("state_sync", (state: { running: boolean; status: string; results: Results | null; has_pdf: boolean; has_docx: boolean; error: string | null }) => {
+    socketInstance.on("state_sync", (state: { 
+      running: boolean; 
+      status: string; 
+      results: Results | null; 
+      has_pdf: boolean; 
+      has_docx: boolean; 
+      error: string | null;
+      timeline?: Record<string, StepState>;
+      mode?: "url" | "local";
+    }) => {
       setRunning(state.running);
       setStatus(state.status);
       setResults(state.results);
       setHasPdf(state.has_pdf);
       setHasDocx(state.has_docx);
       setError(state.error);
+      if (state.timeline) {
+        setTimeline(state.timeline);
+      }
+      if (state.mode) {
+        setCurrentMode(state.mode === "local" ? "local" : "url");
+      }
 
       if (state.running) {
         fetchStatus();
       }
+    });
+
+    // Handle live transcript chunks from the background worker
+    socketInstance.on("live_transcript_chunk", (data: {
+      chunk_index: number;
+      text: string;
+      start_time: number;
+      end_time: number;
+      word_count: number;
+    }) => {
+      setLiveChunks(prev => {
+        // Avoid duplicates (reconnect replay)
+        const exists = prev.some(c => c.chunk_index === data.chunk_index);
+        if (exists) return prev;
+        const updated = [...prev, data].sort((a, b) => a.chunk_index - b.chunk_index);
+        return updated;
+      });
+      // Auto-scroll to bottom of live transcript
+      setTimeout(() => {
+        liveTranscriptBottomRef.current?.scrollIntoView({ behavior: "smooth" });
+      }, 100);
     });
 
     setSocket(socketInstance);
@@ -230,21 +286,77 @@ export default function Extractor() {
     };
   }, []);
 
-  // Fetch current detailed status
+  // Fallback polling with exponential backoff when backend is unreachable
+  useEffect(() => {
+    let timeoutId: any;
+    let cancelled = false;
+
+    const poll = async () => {
+      if (cancelled) return;
+      await fetchStatus();
+      if (cancelled) return;
+
+      const fails = fetchFailCountRef.current;
+      // Stop polling entirely after 10 consecutive failures
+      if (fails >= 10) return;
+      // Backoff: 3s normal → 10s after 3 fails → 30s after 6 fails
+      const delay = fails >= 6 ? 30000 : fails >= 3 ? 10000 : 3000;
+      timeoutId = setTimeout(poll, delay);
+    };
+
+    if (running) {
+      // Reset failure state when pipeline starts
+      fetchFailCountRef.current = 0;
+      fetchFailLoggedRef.current = false;
+      setBackendOffline(false);
+      poll();
+    }
+    return () => {
+      cancelled = true;
+      if (timeoutId) clearTimeout(timeoutId);
+    };
+  }, [running]);
+
+  // Fetch current detailed status with failure tracking
   const fetchStatus = async () => {
     try {
       const res = await fetch("/status");
       if (res.ok) {
         const data = await res.json();
+        // Backend is back online — reset failure tracking
+        if (fetchFailCountRef.current > 0) {
+          console.log("[Status] Backend reconnected after", fetchFailCountRef.current, "failures");
+        }
+        fetchFailCountRef.current = 0;
+        fetchFailLoggedRef.current = false;
+        setBackendOffline(false);
+
         setRunning(data.running);
         setStatus(data.status);
         setResults(data.results);
         setHasPdf(data.has_pdf);
         setHasDocx(data.has_docx);
         setError(data.error);
+        if (data.timeline) {
+          setTimeline(data.timeline);
+        }
+        if (data.mode) {
+          setCurrentMode(data.mode === "local" ? "local" : "url");
+        }
       }
-    } catch (err) {
-      console.error("Failed to fetch status:", err);
+    } catch {
+      fetchFailCountRef.current += 1;
+      const fails = fetchFailCountRef.current;
+      // Only log the first failure and every 10th after that
+      if (!fetchFailLoggedRef.current) {
+        console.warn("[Status] Backend unreachable — will retry with backoff");
+        fetchFailLoggedRef.current = true;
+      } else if (fails % 10 === 0) {
+        console.warn(`[Status] Backend still unreachable (${fails} failures)`);
+      }
+      if (fails >= 5) {
+        setBackendOffline(true);
+      }
     }
   };
 
@@ -272,6 +384,7 @@ export default function Extractor() {
     setResults(null);
     setCalendarSyncDetails(null);
     setTimeline(INITIAL_TIMELINE);
+    setLiveChunks([]);  // Reset live transcript on new run
 
     try {
       if (currentMode === "url") {
@@ -283,7 +396,8 @@ export default function Extractor() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             url: meetingUrl.trim(),
-            platform: selectedPlatform
+            platform: selectedPlatform,
+            meeting_type: meetingType,
           })
         });
 
@@ -301,6 +415,7 @@ export default function Extractor() {
         setRunning(true);
         const formData = new FormData();
         formData.append("file", localFile);
+        formData.append("meeting_type", meetingType);
 
         const res = await fetch("/upload", {
           method: "POST",
@@ -498,6 +613,48 @@ export default function Extractor() {
                 </div>
               )}
 
+              {/* ── Meeting Category / Purpose Selector ── */}
+              <div className="flex flex-col gap-2">
+                <span className="text-[11px] font-semibold text-[#7a7a7a] uppercase tracking-wider">
+                  Meeting Category / Purpose
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {[
+                    { id: "corporate", label: "Corporate", emoji: "🏢" },
+                    { id: "preplacement", label: "Placement Drive", emoji: "🎓" },
+                    { id: "academic", label: "Lecture / Webinar", emoji: "📚" },
+                    { id: "client", label: "Client Pitch", emoji: "💼" },
+                    { id: "auto", label: "Auto-Detect", emoji: "⚡" }
+                  ].map(cat => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      disabled={running}
+                      onClick={() => setMeetingType(cat.id as any)}
+                      className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-full border text-[12px] font-medium transition-all apple-active-scale ${
+                        meetingType === cat.id
+                          ? "border-2 border-[#0066cc] bg-[#fafafc] text-[#1d1d1f] font-semibold"
+                          : "border-[#e0e0e0] hover:border-[#7a7a7a] bg-white text-[#7a7a7a]"
+                      }`}
+                    >
+                      <span className="text-xs">{cat.emoji}</span>
+                      <span className="truncate">{cat.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {backendOffline && (
+                <div className="flex gap-3 bg-amber-50 border border-amber-200/50 p-4 rounded-[11px] text-amber-700 text-xs items-start animate-fade-in">
+                  <Warning size={18} className="shrink-0 mt-0.5" />
+                  <div className="flex-1">
+                    <span className="font-semibold">Backend Offline</span>
+                    <span className="text-amber-600"> — The Python server (port 5000) is not responding. Please restart it with </span>
+                    <code className="bg-amber-100 px-1.5 py-0.5 rounded text-[10px] font-mono">python app.py</code>
+                  </div>
+                </div>
+              )}
+
               {error && (
                 <div className="flex gap-3 bg-red-50 border border-red-200/50 p-4 rounded-[11px] text-[#dc2626] text-xs items-start animate-fade-in">
                   <WarningOctagon size={18} className="shrink-0 mt-0.5" />
@@ -525,6 +682,58 @@ export default function Extractor() {
             </form>
           </BentoCard>
 
+          {/* ── Live Transcript Panel — shows during meeting ──────────── */}
+          {(running || liveChunks.length > 0) && currentMode === "url" && (
+            <div className="flex flex-col gap-3 animate-fade-in">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-[#0066cc] animate-pulse" />
+                  <span className="text-[13px] font-semibold text-[#1d1d1f] uppercase tracking-wider">
+                    Live Transcript
+                  </span>
+                  {liveChunks.length > 0 && (
+                    <span className="text-[11px] text-[#7a7a7a] font-normal">
+                      {liveChunks.length} chunk{liveChunks.length !== 1 ? 's' : ''} · {liveChunks.reduce((a, c) => a + (c.word_count || 0), 0)} words
+                    </span>
+                  )}
+                </div>
+                {!running && liveChunks.length > 0 && (
+                  <span className="text-[11px] text-[#34c759] font-semibold">✓ Transcription complete</span>
+                )}
+              </div>
+
+              <div
+                id="live-transcript-panel"
+                className="bg-[#f5f5f7] border border-[#e0e0e0] rounded-[18px] p-5 max-h-64 overflow-y-auto flex flex-col gap-3 text-sm"
+              >
+                {liveChunks.length === 0 ? (
+                  <div className="flex items-center gap-2 text-[#7a7a7a]">
+                    <Hourglass size={14} className="animate-spin shrink-0" />
+                    <span className="text-[13px]">Waiting for first audio segment (every 3 minutes)...</span>
+                  </div>
+                ) : (
+                  liveChunks.map((chunk) => (
+                    <div key={chunk.chunk_index} className="flex flex-col gap-1 border-b border-[#e0e0e0] pb-3 last:border-b-0 last:pb-0">
+                      <div className="flex items-center gap-2">
+                        <CheckCircle size={12} className="text-[#34c759] shrink-0" />
+                        <span className="text-[11px] font-semibold text-[#7a7a7a] font-mono">
+                          {Math.floor(chunk.start_time / 60)}:{String(Math.floor(chunk.start_time % 60)).padStart(2, '0')}
+                          &nbsp;–&nbsp;
+                          {Math.floor(chunk.end_time / 60)}:{String(Math.floor(chunk.end_time % 60)).padStart(2, '0')}
+                        </span>
+                        <span className="text-[10px] text-[#b0b0b0]">{chunk.word_count} words</span>
+                      </div>
+                      <p className="text-[13px] leading-relaxed text-[#1d1d1f] pl-4">
+                        {chunk.text || <span className="text-[#b0b0b0] italic">No speech detected</span>}
+                      </p>
+                    </div>
+                  ))
+                )}
+                <div ref={liveTranscriptBottomRef} />
+              </div>
+            </div>
+          )}
+
         </div>
 
         {/* Right Column: Timeline tracker (sticky) */}
@@ -541,7 +750,10 @@ export default function Extractor() {
             </div>
 
             <div className="flex flex-col gap-6 relative pl-5 border-l border-[#e0e0e0] ml-2 py-2 mt-4">
-              {PIPELINE_STEPS.map((step) => {
+              {(currentMode === "local"
+                ? PIPELINE_STEPS.filter(step => !["joining", "recording", "waiting"].includes(step.id))
+                : PIPELINE_STEPS
+              ).map((step) => {
                 const stepState = timeline[step.id];
                 if (!stepState) return null;
                 

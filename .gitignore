@@ -11,8 +11,10 @@ venv/
 env/
 .venv/
 
-# Environment variables (contains API keys!)
+# Environment variables & secrets (contains API keys / OAuth credentials!)
 .env
+credentials*.json
+token*.json
 
 # Browser session data
 session/

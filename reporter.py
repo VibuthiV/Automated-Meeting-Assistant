@@ -114,8 +114,10 @@ def generate_pdf(insights, transcript, timestamp):
     # ── Title block ──────────────────────────────────────────
     meeting_date = datetime.now().strftime('%B %d, %Y at %I:%M %p')
     elements.append(Paragraph('Meeting Report', title_style))
+    orig_lang = insights.get('_original_language')
+    lang_suffix = f" | Original Language: {orig_lang.upper()}" if orig_lang and orig_lang != 'en' and orig_lang != 'unknown' else ""
     elements.append(Paragraph(
-        f'Generated on {meeting_date} | AI Meeting Automator',
+        f'Generated on {meeting_date} | AI Meeting Automator{lang_suffix}',
         subtitle_style,
     ))
     elements.append(HRFlowable(
@@ -283,8 +285,10 @@ def generate_docx(insights, transcript, timestamp):
 
     meeting_date = datetime.now().strftime('%B %d, %Y at %I:%M %p')
     meta = doc.add_paragraph()
+    orig_lang = insights.get('_original_language')
+    lang_suffix = f" | Original Language: {orig_lang.upper()}" if orig_lang and orig_lang != 'en' and orig_lang != 'unknown' else ""
     meta_run = meta.add_run(
-        f'Generated on {meeting_date} | AI Meeting Automator'
+        f'Generated on {meeting_date} | AI Meeting Automator{lang_suffix}'
     )
     meta_run.font.size = Pt(10)
     meta_run.font.color.rgb = RGBColor(0x64, 0x74, 0x8B)

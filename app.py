@@ -2,20 +2,35 @@
 AI Meeting Automator — Flask Application
 ==========================================
 Web server with Socket.IO for real-time status updates.
-Serves the single-page UI and manages the bot lifecycle.
+Serves API endpoints and manages the bot lifecycle.
+The Next.js frontend (port 3000) proxies API calls here.
 """
 
+# ── Eventlet monkey-patching disabled to prevent conflicts with native Windows blocking APIs ──
+import os
+import sys
+
+if sys.platform.startswith('win'):
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+        sys.stderr.reconfigure(encoding='utf-8')
+    except Exception as e:
+        print(f"[Startup] Warning: Failed to reconfigure stdout/stderr encoding: {e}")
+
+
+
+import ffmpeg_setup
 import os
 import threading
-from flask import Flask, render_template, request, jsonify, send_from_directory
+from flask import Flask, request, jsonify, send_from_directory
 from flask_socketio import SocketIO
 
 # ── Initialize Flask App ─────────────────────────────────────
 app = Flask(__name__)
 app.config['SECRET_KEY'] = 'meeting-bot-secret-key-2024'
 
-# Socket.IO with eventlet for async support on Windows
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode='eventlet')
+# Socket.IO with native threading for async support on Windows
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
 
 # ── Global State (single user, no database) ──────────────────
 bot_state = {
@@ -25,25 +40,63 @@ bot_state = {
     'pdf_path': None,       # Path to generated PDF report
     'docx_path': None,      # Path to generated Word report
     'error': None,          # Error message if pipeline failed
+    'manual_field_event': None,  # Threading event for join agent human-in-the-loop
+    'mode': 'live',         # 'live' or 'local'
+    'timeline': {},         # Step status tracking
+    'live_chunks': [],      # Real-time transcript chunks emitted during live recording
 }
 
+def reset_bot_state(mode='live'):
+    bot_state['running'] = True
+    bot_state['status'] = 'starting'
+    bot_state['mode'] = mode
+    bot_state['results'] = None
+    bot_state['pdf_path'] = None
+    bot_state['docx_path'] = None
+    bot_state['error'] = None
+    bot_state['speaker_mapping'] = None
+    bot_state['speaker_mapping_event'] = None
+    bot_state['manual_field_event'] = None
+    bot_state['live_chunks'] = []   # Reset live transcript chunk list
+    bot_state['timeline'] = {
+        'joining': {'status': 'idle', 'message': 'Waiting to start...', 'title': 'Joining Meeting'},
+        'recording': {'status': 'idle', 'message': 'Waiting...', 'title': 'Recording Audio'},
+        'waiting': {'status': 'idle', 'message': 'Waiting...', 'title': 'Meeting in Progress'},
+        'transcribing': {'status': 'idle', 'message': 'Waiting...', 'title': 'Transcribing Audio'},
+        'extracting': {'status': 'idle', 'message': 'Waiting...', 'title': 'Extracting Insights'},
+        'reporting': {'status': 'idle', 'message': 'Waiting...', 'title': 'Generating Reports'},
+        'calendar': {'status': 'idle', 'message': 'Waiting...', 'title': 'Calendar Sync'}
+    }
 
-# ── Helper: Emit Status ──────────────────────────────────────
 
-def emit_status(step, message, status='running'):
-    """
-    Send a real-time status update to all connected clients.
+class SocketIOWrapper:
+    """Wrapper around Socket.IO to intercept and store status updates in the backend state."""
+    def __init__(self, socketio, bot_state):
+        self.socketio = socketio
+        self.bot_state = bot_state
 
-    Args:
-        step:    Pipeline step name (joining, recording, transcribing, etc.)
-        message: Human-readable status message
-        status:  One of 'running', 'done', 'error'
-    """
-    socketio.emit('status_update', {
-        'step': step,
-        'message': message,
-        'status': status,
-    })
+    def emit(self, event, data, *args, **kwargs):
+        if event == 'status_update' and isinstance(data, dict):
+            step = data.get('step')
+            status = data.get('status')
+            message = data.get('message')
+            title = data.get('title')
+            
+            if step:
+                if 'timeline' not in self.bot_state or not isinstance(self.bot_state['timeline'], dict):
+                    self.bot_state['timeline'] = {}
+                self.bot_state['timeline'][step] = {
+                    'status': status or 'idle',
+                    'message': message or '',
+                    'title': title or self.bot_state['timeline'].get(step, {}).get('title', step.replace('_', ' ').capitalize())
+                }
+                if status:
+                    self.bot_state['status'] = status
+
+        self.socketio.emit(event, data, *args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self.socketio, name)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -52,15 +105,18 @@ def emit_status(step, message, status='running'):
 
 @app.route('/')
 def index():
-    """Serve the main single-page interface."""
-    return render_template('index.html')
+    """Root route — the Next.js frontend is the primary UI."""
+    return jsonify({
+        'status': 'ok',
+        'message': 'AI Meeting Automator API is running. Use the Next.js frontend on port 3000.',
+    })
 
 
 @app.route('/run', methods=['POST'])
 def run_bot():
     """
     Start the meeting bot pipeline in a background thread.
-    Expects JSON body: { "url": "...", "platform": "meet|zoom|teams" }
+    Expects JSON body: { "url": "...", "platform": "meet|zoom|teams", "language": "auto" }
     """
     if bot_state['running']:
         return jsonify({'error': 'Bot is already running. Wait for it to finish.'}), 409
@@ -68,6 +124,9 @@ def run_bot():
     data = request.json
     meeting_url = data.get('url', '').strip()
     platform = data.get('platform', '').strip().lower()
+    meeting_config = data.get('meeting_config', {})  # Per-meeting overrides for join agent
+    language = data.get('language', 'auto').strip()
+    meeting_type = data.get('meeting_type', 'corporate').strip().lower()
 
     # Validate inputs
     if not meeting_url:
@@ -76,18 +135,14 @@ def run_bot():
         return jsonify({'error': 'Invalid platform. Choose: meet, zoom, or teams'}), 400
 
     # Reset global state for new run
-    bot_state['running'] = True
-    bot_state['status'] = 'starting'
-    bot_state['results'] = None
-    bot_state['pdf_path'] = None
-    bot_state['docx_path'] = None
-    bot_state['error'] = None
+    reset_bot_state(mode='live')
 
     # Launch the pipeline in a daemon thread
     from main import run_pipeline
     thread = threading.Thread(
         target=run_pipeline,
-        args=(meeting_url, platform, socketio, bot_state),
+        args=(meeting_url, platform, SocketIOWrapper(socketio, bot_state), bot_state, language, meeting_config),
+        kwargs={'meeting_type': meeting_type},
         daemon=True,
     )
     thread.start()
@@ -99,7 +154,7 @@ def run_bot():
 def upload_file():
     """
     Handle local file upload and start the local pipeline in a background thread.
-    Expects multipart/form-data with a 'file' field.
+    Expects multipart/form-data with a 'file' field and optional 'language' field.
     """
     if bot_state['running']:
         return jsonify({'error': 'Bot is already running. Wait for it to finish.'}), 409
@@ -110,6 +165,9 @@ def upload_file():
     file = request.files['file']
     if file.filename == '':
         return jsonify({'error': 'No file selected'}), 400
+
+    language = request.form.get('language', 'auto').strip()
+    meeting_type = request.form.get('meeting_type', 'corporate').strip().lower()
 
     if file:
         # Save file to recordings directory
@@ -127,18 +185,14 @@ def upload_file():
         file.save(file_path)
 
         # Reset global state for new run
-        bot_state['running'] = True
-        bot_state['status'] = 'starting'
-        bot_state['results'] = None
-        bot_state['pdf_path'] = None
-        bot_state['docx_path'] = None
-        bot_state['error'] = None
+        reset_bot_state(mode='local')
 
         # Launch the local pipeline in a daemon thread
         from main import run_local_pipeline
         thread = threading.Thread(
             target=run_local_pipeline,
-            args=(file_path, socketio, bot_state),
+            args=(file_path, SocketIOWrapper(socketio, bot_state), bot_state, language),
+            kwargs={'meeting_type': meeting_type},
             daemon=True,
         )
         thread.start()
@@ -174,6 +228,22 @@ def get_status():
         'has_pdf': bot_state['pdf_path'] is not None,
         'has_docx': bot_state['docx_path'] is not None,
         'error': bot_state['error'],
+        'timeline': bot_state.get('timeline'),
+        'mode': bot_state.get('mode', 'live')
+    })
+
+
+@app.route('/live_transcript')
+def get_live_transcript():
+    """
+    Return all live transcript chunks collected so far during the meeting.
+    The frontend can poll this or use Socket.IO `live_transcript_chunk` events.
+    """
+    chunks = bot_state.get('live_chunks', [])
+    return jsonify({
+        'chunks': chunks,
+        'total_chunks': len(chunks),
+        'running': bot_state['running'],
     })
 
 
@@ -191,7 +261,67 @@ def handle_connect():
         'has_pdf': bot_state['pdf_path'] is not None,
         'has_docx': bot_state['docx_path'] is not None,
         'error': bot_state['error'],
+        'timeline': bot_state.get('timeline'),
+        'mode': bot_state.get('mode', 'live')
     })
+
+
+@socketio.on('submit_speaker_mapping')
+def handle_submit_speaker_mapping(data):
+    """
+    Received from frontend when user submits real names for speakers.
+    data: {"SPEAKER_00": "Alice", "SPEAKER_01": "Bob"}
+    """
+    print(f"[Socket.IO] Received speaker mapping: {data}")
+    bot_state['speaker_mapping'] = data
+    if bot_state.get('speaker_mapping_event'):
+        bot_state['speaker_mapping_event'].set()
+
+
+@socketio.on('live_transcript_chunk')
+def handle_live_transcript_chunk(data):
+    """
+    Received from the background transcription worker via socketio.emit().
+    Stores the chunk text so the /live_transcript endpoint can serve it,
+    and re-broadcasts to all connected browser clients.
+
+    data: {
+        chunk_index:  int,
+        text:         str,
+        start_time:   float (seconds),
+        end_time:     float (seconds),
+        word_count:   int,
+    }
+    """
+    if isinstance(data, dict):
+        # Persist in bot_state so page-refresh clients can catch up
+        bot_state.setdefault('live_chunks', []).append(data)
+    # The emit was already sent by the worker; no need to re-broadcast here
+    # because the worker calls socketio.emit() directly with broadcast semantics
+
+
+@socketio.on('manual_field_filled')
+def handle_manual_field_filled(data):
+    """
+    Received from frontend when the user clicks "I'm done" after
+    filling pre-join form fields in the browser window.
+    Supports both explicit signal AND polling (whichever fires first).
+    """
+    import threading
+    print(f"[Socket.IO] Received manual_field_filled signal: {data}")
+    event = bot_state.get('manual_field_event')
+    if event is None:
+        event = threading.Event()
+        bot_state['manual_field_event'] = event
+    event.set()
+
+
+@socketio.on('submit_prejoin_resume')
+def handle_submit_prejoin_resume(data):
+    """
+    Alias for manual_field_filled — some frontends may use this event name.
+    """
+    handle_manual_field_filled(data)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -207,4 +337,40 @@ if __name__ == '__main__':
     print("  AI Meeting Automator — http://localhost:5000")
     print("=" * 55)
 
-    socketio.run(app, host='0.0.0.0', port=5000, debug=False)
+    # Pre-load Whisper model in background to prevent timeout on first request
+    def preload_model():
+        try:
+            from transcriber import _get_model
+            print("[Startup] Pre-loading Whisper model in background...")
+            _get_model('small')
+            print("[Startup] Whisper model preloaded and ready ✓")
+        except Exception as e:
+            print(f"[Startup] Error pre-loading Whisper model: {e}")
+
+    threading.Thread(target=preload_model, daemon=True).start()
+
+    # Run with crash resilience — auto-restart on transient failures
+    import time as _time
+    MAX_RESTARTS = 3
+    restart_count = 0
+
+    while restart_count <= MAX_RESTARTS:
+        try:
+            if restart_count > 0:
+                print(f"\n[Server] Restarting (attempt {restart_count}/{MAX_RESTARTS})...")
+                _time.sleep(5)  # Brief delay before restart
+            socketio.run(app, host='0.0.0.0', port=5000, debug=False, allow_unsafe_werkzeug=True)
+            break  # Clean shutdown — don't restart
+        except (SystemExit, KeyboardInterrupt):
+            print("\n[Server] Shutting down gracefully...")
+            break
+        except Exception as e:
+            restart_count += 1
+            print(f"\n[Server] [Error] Server crashed: {e}")
+            if restart_count > MAX_RESTARTS:
+                print(f"[Server] Max restarts ({MAX_RESTARTS}) exceeded — giving up.")
+                import traceback
+                traceback.print_exc()
+            else:
+                print(f"[Server] Will attempt restart in 5 seconds...")
+
