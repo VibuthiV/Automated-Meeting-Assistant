@@ -96,6 +96,7 @@ const PIPELINE_STEPS = [
   { id: "joining", label: "Joining Meeting" },
   { id: "recording", label: "Recording Audio" },
   { id: "waiting", label: "Meeting in Progress" },
+  { id: "diarizing", label: "Speaker Diarization" },
   { id: "transcribing", label: "Transcribing Audio" },
   { id: "extracting", label: "Extracting Insights" },
   { id: "reporting", label: "Generating Reports" },
@@ -106,6 +107,7 @@ const INITIAL_TIMELINE: Record<string, StepState> = {
   joining: { status: "idle", message: "Waiting to start...", title: "Joining Meeting" },
   recording: { status: "idle", message: "Waiting...", title: "Recording Audio" },
   waiting: { status: "idle", message: "Waiting...", title: "Meeting in Progress" },
+  diarizing: { status: "idle", message: "Waiting...", title: "Speaker Diarization" },
   transcribing: { status: "idle", message: "Waiting...", title: "Transcribing Audio" },
   extracting: { status: "idle", message: "Waiting...", title: "Extracting Insights" },
   reporting: { status: "idle", message: "Waiting...", title: "Generating Reports" },
@@ -163,10 +165,18 @@ export default function Extractor() {
   }
   const [liveChunks, setLiveChunks] = useState<LiveChunk[]>([]);
   const liveTranscriptBottomRef = useRef<HTMLDivElement>(null);
+  const modeSyncLockedRef = useRef(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fetchFailCountRef = useRef(0);
   const fetchFailLoggedRef = useRef(false);
+
+  const getBackendBaseUrl = () => {
+    if (typeof window !== "undefined" && window.location.port === "3000") {
+      return `${window.location.protocol}//${window.location.hostname}:5000`;
+    }
+    return "";
+  };
 
   // Initialize Socket.IO connection
   useEffect(() => {
@@ -250,7 +260,12 @@ export default function Extractor() {
         setTimeline(state.timeline);
       }
       if (state.mode) {
-        setCurrentMode(state.mode === "local" ? "local" : "url");
+        if (state.mode === "local") {
+          modeSyncLockedRef.current = true;
+          setCurrentMode("local");
+        } else if (!modeSyncLockedRef.current) {
+          setCurrentMode("url");
+        }
       }
 
       if (state.running) {
@@ -320,7 +335,7 @@ export default function Extractor() {
   // Fetch current detailed status with failure tracking
   const fetchStatus = async () => {
     try {
-      const res = await fetch("/status");
+      const res = await fetch(`${getBackendBaseUrl()}/status`);
       if (res.ok) {
         const data = await res.json();
         // Backend is back online — reset failure tracking
@@ -341,7 +356,12 @@ export default function Extractor() {
           setTimeline(data.timeline);
         }
         if (data.mode) {
-          setCurrentMode(data.mode === "local" ? "local" : "url");
+          if (data.mode === "local") {
+            modeSyncLockedRef.current = true;
+            setCurrentMode("local");
+          } else if (!modeSyncLockedRef.current) {
+            setCurrentMode("url");
+          }
         }
       }
     } catch {
@@ -388,10 +408,11 @@ export default function Extractor() {
 
     try {
       if (currentMode === "url") {
+        modeSyncLockedRef.current = false;
         if (!meetingUrl.trim()) return;
 
         setRunning(true);
-        const res = await fetch("/run", {
+        const res = await fetch(`${getBackendBaseUrl()}/run`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -407,6 +428,7 @@ export default function Extractor() {
           setRunning(false);
         }
       } else {
+        modeSyncLockedRef.current = true;
         if (!localFile) {
           setError("Please select or drop an audio file.");
           return;
@@ -417,7 +439,7 @@ export default function Extractor() {
         formData.append("file", localFile);
         formData.append("meeting_type", meetingType);
 
-        const res = await fetch("/upload", {
+        const res = await fetch(`${getBackendBaseUrl()}/upload`, {
           method: "POST",
           body: formData
         });
@@ -485,7 +507,7 @@ export default function Extractor() {
             <div className="flex bg-[#f5f5f7] p-1 rounded-full w-full sm:w-max border border-[#e0e0e0]">
               <button
                 type="button"
-                onClick={() => { setCurrentMode("url"); setError(null); }}
+                onClick={() => { modeSyncLockedRef.current = false; setCurrentMode("url"); setError(null); }}
                 className={`flex-1 sm:flex-none px-6 py-2 rounded-full text-[13px] font-semibold tracking-tight transition-all apple-active-scale ${
                   currentMode === "url"
                     ? "bg-white text-[#1d1d1f] border border-[#e0e0e0]"
@@ -496,7 +518,7 @@ export default function Extractor() {
               </button>
               <button
                 type="button"
-                onClick={() => { setCurrentMode("local"); setError(null); }}
+                onClick={() => { modeSyncLockedRef.current = true; setCurrentMode("local"); setError(null); }}
                 className={`flex-1 sm:flex-none px-6 py-2 rounded-full text-[13px] font-semibold tracking-tight transition-all apple-active-scale ${
                   currentMode === "local"
                     ? "bg-white text-[#1d1d1f] border border-[#e0e0e0]"

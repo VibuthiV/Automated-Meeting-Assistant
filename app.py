@@ -29,6 +29,23 @@ from flask_socketio import SocketIO
 app = Flask(__name__)
 app.config['SECRET_KEY'] = 'meeting-bot-secret-key-2024'
 
+
+def _is_allowed_dev_origin(origin: str | None) -> bool:
+    if not origin:
+        return False
+    return origin.startswith('http://localhost:3000') or origin.startswith('http://127.0.0.1:3000')
+
+
+@app.after_request
+def add_cors_headers(response):
+    origin = request.headers.get('Origin')
+    if _is_allowed_dev_origin(origin):
+        response.headers['Access-Control-Allow-Origin'] = origin
+        response.headers['Vary'] = 'Origin'
+        response.headers['Access-Control-Allow-Headers'] = 'Content-Type'
+        response.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
+    return response
+
 # Socket.IO with native threading for async support on Windows
 socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
 
@@ -170,34 +187,46 @@ def upload_file():
     meeting_type = request.form.get('meeting_type', 'corporate').strip().lower()
 
     if file:
-        # Save file to recordings directory
         import datetime
         from werkzeug.utils import secure_filename
-        
-        filename = secure_filename(file.filename)
-        timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
-        save_name = f'local_{timestamp}_{filename}'
-        
-        recordings_dir = os.path.join(os.path.dirname(__file__), 'recordings')
-        os.makedirs(recordings_dir, exist_ok=True)
-        file_path = os.path.join(recordings_dir, save_name)
-        
-        file.save(file_path)
 
-        # Reset global state for new run
-        reset_bot_state(mode='local')
+        # Mark the session as local immediately so concurrent status polls
+        # do not flip the UI back to the meeting URL flow while the file saves.
+        bot_state['running'] = True
+        bot_state['status'] = 'starting'
+        bot_state['mode'] = 'local'
 
-        # Launch the local pipeline in a daemon thread
-        from main import run_local_pipeline
-        thread = threading.Thread(
-            target=run_local_pipeline,
-            args=(file_path, SocketIOWrapper(socketio, bot_state), bot_state, language),
-            kwargs={'meeting_type': meeting_type},
-            daemon=True,
-        )
-        thread.start()
+        try:
+            # Save file to recordings directory
+            filename = secure_filename(file.filename)
+            timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+            save_name = f'local_{timestamp}_{filename}'
 
-        return jsonify({'message': 'File uploaded and bot started successfully'}), 200
+            recordings_dir = os.path.join(os.path.dirname(__file__), 'recordings')
+            os.makedirs(recordings_dir, exist_ok=True)
+            file_path = os.path.join(recordings_dir, save_name)
+
+            file.save(file_path)
+
+            # Reset global state for new run while keeping local mode active
+            reset_bot_state(mode='local')
+
+            # Launch the local pipeline in a daemon thread
+            from main import run_local_pipeline
+            thread = threading.Thread(
+                target=run_local_pipeline,
+                args=(file_path, SocketIOWrapper(socketio, bot_state), bot_state, language),
+                kwargs={'meeting_type': meeting_type},
+                daemon=True,
+            )
+            thread.start()
+
+            return jsonify({'message': 'File uploaded and bot started successfully'}), 200
+        except Exception as e:
+            bot_state['running'] = False
+            bot_state['status'] = 'error'
+            bot_state['error'] = f'Error uploading file: {str(e)}'
+            return jsonify({'error': bot_state['error']}), 500
 
 
 @app.route('/download/<file_type>')
