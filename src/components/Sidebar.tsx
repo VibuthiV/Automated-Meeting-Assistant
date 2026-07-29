@@ -30,8 +30,7 @@ export default function Sidebar() {
             <Robot size={18} weight="fill" />
           </div>
           <div>
-            <span className="block font-semibold text-[#1d1d1f] text-[15px] tracking-tight leading-none font-display">Meeting Bot</span>
-            <span className="text-[9px] text-[#7a7a7a] tracking-wider mt-1 block uppercase font-semibold">AI Synthesizer</span>
+            <span className="block font-semibold text-[#1d1d1f] text-[25px] tracking-tight leading-none font-display">Listener</span>
           </div>
         </div>
 
@@ -61,8 +60,8 @@ export default function Sidebar() {
 
       {/* Footer Branding */}
       <div className="hidden md:block border-t border-[#e0e0e0] pt-4">
-        <span className="text-[10px] text-[#7a7a7a] font-semibold tracking-wider uppercase block">Apple Design System</span>
-        <span className="text-[9px] text-[#7a7a7a] mt-1 block">Light Mode Edition</span>
+        <span className="text-[10px] text-[#7a7a7a] font-semibold tracking-wider uppercase block">Listener v1.0</span>
+        <span className="text-[9px] text-[#7a7a7a] mt-1 block">Local · Private · Fast</span>
       </div>
     </aside>
   );

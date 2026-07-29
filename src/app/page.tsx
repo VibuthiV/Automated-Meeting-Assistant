@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import {
   Rocket,
@@ -9,8 +9,8 @@ import {
   FilePdf,
   FileDoc,
   Clock,
-  Sparkle,
   ArrowRight,
+  WifiHigh,
 } from "@phosphor-icons/react";
 
 interface Report {
@@ -22,10 +22,33 @@ interface Report {
   size: string;
 }
 
+const HERO_TEXT = "Synthesize your meetings into valuable actions!";
+
 export default function Dashboard() {
   const [reports, setReports] = useState<Report[]>([]);
   const [loading, setLoading] = useState(true);
   const [botRunning, setBotRunning] = useState(false);
+
+  // Typing effect for hero headline
+  const [typedText, setTypedText] = useState("");
+  const [typingDone, setTypingDone] = useState(false);
+  const charIndexRef = useRef(0);
+
+  useEffect(() => {
+    const delay = setTimeout(() => {
+      const interval = setInterval(() => {
+        const next = charIndexRef.current + 1;
+        setTypedText(HERO_TEXT.slice(0, next));
+        charIndexRef.current = next;
+        if (next >= HERO_TEXT.length) {
+          clearInterval(interval);
+          setTypingDone(true);
+        }
+      }, 38);
+      return () => clearInterval(interval);
+    }, 300);
+    return () => clearTimeout(delay);
+  }, []);
 
   // Fetch reports list on mount
   useEffect(() => {
@@ -67,15 +90,18 @@ export default function Dashboard() {
   return (
     <div className="py-20 md:py-24 px-6 md:px-12 lg:px-16 flex flex-col gap-20 bg-white min-h-screen max-w-6xl mx-auto">
       
-      {/* ── Hero section: Apple display title ──────────────── */}
+      {/* ── Hero section ──────────────── */}
       <section className="flex flex-col gap-5 items-start max-w-4xl">
-        <div className="flex items-center gap-1.5 text-[12px] font-semibold tracking-wider text-[#0066cc] uppercase">
-          <Sparkle size={14} weight="fill" />
-          <span>Automated Workspace</span>
-        </div>
         <h1 className="text-[40px] md:text-[56px] font-semibold tracking-tight text-[#1d1d1f] leading-[1.07] max-w-3xl font-display">
-          Synthesize meetings into action.
+          {typedText}
+          {!typingDone && (
+            <span
+              className="inline-block w-[3px] h-[0.85em] bg-[#0066cc] ml-1 align-middle"
+              style={{ animation: "blink 0.8s step-start infinite" }}
+            />
+          )}
         </h1>
+        
         <p className="text-[17px] leading-[1.47] text-[#7a7a7a] max-w-xl">
           Deploy an autonomous bot that joins, records, and transcribes your Zoom, Meet, and Teams calls. Instantly extract summaries, deadlines, and push action items directly to Google Calendar.
         </p>
@@ -110,9 +136,19 @@ export default function Dashboard() {
         </div>
 
         <div className="bg-white border border-[#e0e0e0] rounded-[18px] p-6 flex flex-col gap-2">
-          <span className="text-[11px] font-semibold text-[#7a7a7a] uppercase tracking-wider">Pipeline Engine</span>
-          <span className="text-[34px] font-semibold text-[#1d1d1f] tracking-tight leading-none mt-1">Whisper + LLaMA</span>
-          <span className="text-[13px] text-[#7a7a7a] mt-1">Local transcribing & reasoning</span>
+          <span className="text-[11px] font-semibold text-[#7a7a7a] uppercase tracking-wider">Bot Status</span>
+          <div className="flex items-center gap-2 mt-1">
+            <span
+              className="inline-block w-2.5 h-2.5 rounded-full shrink-0"
+              style={{ background: botRunning ? "#34c759" : "#8e8e93" }}
+            />
+            <span className="text-[24px] font-semibold text-[#1d1d1f] tracking-tight leading-none">
+              {botRunning ? "Active" : "Idle"}
+            </span>
+          </div>
+          <span className="text-[13px] text-[#7a7a7a] mt-1">
+            {botRunning ? "Session in progress" : "Ready to deploy"}
+          </span>
         </div>
       </section>
 

@@ -123,3 +123,8 @@ h1, h2, h3, h4, h5, h6 {
   transform: scale(0.95);
 }
 
+/* Typing cursor blink animation */
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0; }
+}
