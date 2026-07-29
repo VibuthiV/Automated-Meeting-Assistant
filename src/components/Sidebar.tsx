@@ -26,11 +26,11 @@ export default function Sidebar() {
       <div className="flex flex-col gap-8 w-full">
         {/* Brand Header */}
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-[11px] bg-white border border-[#e0e0e0] flex items-center justify-center text-[#0066cc]">
+          <div className="w-10 h-10 rounded-[11px] flex items-center justify-center bg-gradient-to-br from-[#6a00f4] to-[#00c6ff] text-white shadow-2xl">
             <Robot size={18} weight="fill" />
           </div>
           <div>
-            <span className="block font-semibold text-[#1d1d1f] text-[25px] tracking-tight leading-none font-display">Listener</span>
+            <span className="block brand-logo">Listener</span>
           </div>
         </div>
 
