@@ -1,14 +1,15 @@
 import React from "react";
-import fs from "fs";
-import path from "path";
 import {
-  CalendarBlank,
+  NotionLogo,
+  Compass,
   CheckCircle,
   Warning,
   Key,
-  ShieldCheck,
-  Compass
+  Database
 } from "@phosphor-icons/react/dist/ssr";
+import fs from "fs";
+import path from "path";
+import dotenv from "dotenv";
 
 // Apple Style Card Container
 interface BentoCardProps {
@@ -24,29 +25,41 @@ function BentoCard({ children, className = "" }: BentoCardProps) {
   );
 }
 
-export default function CalendarSync() {
-  const credentialsPath = path.join(process.cwd(), "credentials.json");
-  const tokenPath = path.join(process.cwd(), "session", "calendar_token.json");
+export default function NotionSync() {
+  const envPath = path.join(process.cwd(), ".env");
+  let hasApiKey = false;
+  let hasDbId = false;
 
-  const hasCredentials = fs.existsSync(credentialsPath);
-  const hasToken = fs.existsSync(tokenPath);
+  if (fs.existsSync(envPath)) {
+    const envConfig = dotenv.parse(fs.readFileSync(envPath));
+    if (envConfig.NOTION_API_KEY && envConfig.NOTION_API_KEY.trim() !== "") {
+      hasApiKey = true;
+    }
+    if (envConfig.NOTION_DATABASE_ID && envConfig.NOTION_DATABASE_ID.trim() !== "") {
+      hasDbId = true;
+    }
+  }
 
   const steps = [
     {
-      title: "Enable Google Calendar API",
-      desc: "Go to Google Cloud Console, select your project, and search for and enable 'Google Calendar API'."
+      title: "Create Notion Integration",
+      desc: "Go to www.notion.so/my-integrations and create a new integration. Copy the 'Internal Integration Secret'."
     },
     {
-      title: "Create Desktop OAuth Credentials",
-      desc: "Navigate to Credentials → Create Credentials → OAuth client ID. Select application type 'Desktop App' and create."
+      title: "Add API Key to .env",
+      desc: "Paste your Internal Integration Secret into your .env file as NOTION_API_KEY=\"your_secret_here\"."
     },
     {
-      title: "Download Credentials File",
-      desc: "Download the client ID credentials JSON, rename it to 'credentials.json', and save it in the root folder of this project."
+      title: "Get Database ID",
+      desc: "Open your target Notion Database as a full page. Copy the 32-character string from the URL (between your workspace name and the ?v=...)."
     },
     {
-      title: "Run First Extraction",
-      desc: "During the first meeting extraction run, a local browser tab will open requesting OAuth verification. Login and authorize. The token will save to session/calendar_token.json, avoiding further login prompts."
+      title: "Add Database ID to .env",
+      desc: "Paste the database ID into your .env file as NOTION_DATABASE_ID=\"your_database_id_here\"."
+    },
+    {
+      title: "Connect Integration to Database",
+      desc: "In your Notion Database, click the ... menu at the top right, go to 'Connections', and search for your integration name to give it access."
     }
   ];
 
@@ -56,19 +69,19 @@ export default function CalendarSync() {
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-[11px] bg-[#f5f5f7] border border-[#e0e0e0] flex items-center justify-center text-[#0066cc]">
-            <CalendarBlank size={18} weight="fill" />
+            <NotionLogo size={18} weight="fill" />
           </div>
-          <h1 className="text-[28px] md:text-[34px] font-semibold tracking-tight text-[#1d1d1f] font-display">Calendar Integration</h1>
+          <h1 className="text-[28px] md:text-[34px] font-semibold tracking-tight text-[#1d1d1f] font-display">Notion Integration</h1>
         </div>
         <p className="text-[17px] leading-[1.47] text-[#7a7a7a] max-w-xl mt-1">
-          Automate deadline synchronization by linking your Google Calendar account. The bot pushes meeting task dates straight to your primary agenda.
+          Automate action item syncing by linking your Notion workspace. The bot pushes meeting tasks directly to your specified database.
         </p>
       </div>
 
       {/* ── Integration Status Cards ──────────────────────────── */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 w-full">
         
-        {/* Credentials Status */}
+        {/* API Key Status */}
         <BentoCard>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -76,11 +89,11 @@ export default function CalendarSync() {
                 <Key size={20} />
               </div>
               <div>
-                <span className="text-[11px] font-semibold text-[#7a7a7a] uppercase tracking-wider block">OAuth Client</span>
-                <span className="text-[15px] font-semibold text-[#1d1d1f] mt-0.5 block font-display">credentials.json</span>
+                <span className="text-[11px] font-semibold text-[#7a7a7a] uppercase tracking-wider block">API Token</span>
+                <span className="text-[15px] font-semibold text-[#1d1d1f] mt-0.5 block font-display">NOTION_API_KEY</span>
               </div>
             </div>
-            {hasCredentials ? (
+            {hasApiKey ? (
               <span className="flex items-center gap-1.5 px-3 py-1 bg-[#16a34a]/5 text-[#16a34a] rounded-full text-[11px] font-semibold border border-[#16a34a]/20">
                 <CheckCircle size={12} weight="bold" />
                 <span>Found</span>
@@ -93,35 +106,36 @@ export default function CalendarSync() {
             )}
           </div>
           <p className="text-[13px] text-[#7a7a7a] leading-relaxed">
-            The OAuth secrets file allows the backend scripts to authenticate with Google APIs.
+            The integration secret allows the backend to authenticate with the Notion API.
           </p>
         </BentoCard>
 
-        {/* Token status */}
+        {/* Database ID status */}
         <BentoCard>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-[11px] bg-[#f5f5f7] border border-[#e0e0e0] flex items-center justify-center text-[#1d1d1f]">
-                <ShieldCheck size={20} />
+                <Database size={20} />
               </div>
               <div>
-                <span className="text-[11px] font-semibold text-[#7a7a7a] uppercase tracking-wider block">Access Token</span>
-                <span className="text-[15px] font-semibold text-[#1d1d1f] mt-0.5 block font-display">calendar_token.json</span>
+                <span className="text-[11px] font-semibold text-[#7a7a7a] uppercase tracking-wider block">Database Target</span>
+                <span className="text-[15px] font-semibold text-[#1d1d1f] mt-0.5 block font-display">NOTION_DATABASE_ID</span>
               </div>
             </div>
-            {hasToken ? (
+            {hasDbId ? (
               <span className="flex items-center gap-1.5 px-3 py-1 bg-[#16a34a]/5 text-[#16a34a] rounded-full text-[11px] font-semibold border border-[#16a34a]/20">
                 <CheckCircle size={12} weight="bold" />
-                <span>Authorized</span>
+                <span>Found</span>
               </span>
             ) : (
-              <span className="flex items-center gap-1.5 px-3 py-1 bg-[#f5f5f7] text-[#7a7a7a] rounded-full text-[11px] font-semibold border border-[#e0e0e0]">
-                <span>Pending</span>
+              <span className="flex items-center gap-1.5 px-3 py-1 bg-[#d97706]/5 text-[#d97706] rounded-full text-[11px] font-semibold border border-[#d97706]/20">
+                <Warning size={12} weight="bold" />
+                <span>Missing</span>
               </span>
             )}
           </div>
           <p className="text-[13px] text-[#7a7a7a] leading-relaxed">
-            Once authorized, Google Calendar tokens are securely cached locally on disk.
+            The ID of the specific database where meeting tasks will be inserted.
           </p>
         </BentoCard>
       </div>
@@ -150,4 +164,3 @@ export default function CalendarSync() {
     </div>
   );
 }
-

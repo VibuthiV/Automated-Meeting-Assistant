@@ -334,22 +334,22 @@ def run_pipeline(meeting_url, platform, socketio, bot_state,
             'status': 'done',
         })
 
-        # ── Step 9: Google Calendar Sync ─────────────────────
+        # ── Step 9: Notion Sync ──────────────────────────────
         socketio.emit('status_update', {
-            'step': 'calendar',
-            'message': 'Syncing deadlines to Google Calendar...',
+            'step': 'notion',
+            'message': 'Syncing action items to Notion...',
             'status': 'running',
         })
 
-        from calendar_sync import sync_to_calendar
-        calendar_result = sync_to_calendar(insights, socketio=socketio,
-                                           meeting_type=meeting_type)
+        from notion_sync import sync_to_notion
+        notion_result = sync_to_notion(insights, socketio=socketio,
+                                       meeting_type=meeting_type)
 
         socketio.emit('status_update', {
-            'step': 'calendar',
-            'message': calendar_result.get('message', 'Calendar sync complete'),
+            'step': 'notion',
+            'message': notion_result.get('message', 'Notion sync complete'),
             'status': 'done',
-            'data': calendar_result,
+            'data': notion_result,
         })
 
         # ── Done: Send Results to UI & Summary ───────────────
@@ -368,7 +368,7 @@ def run_pipeline(meeting_url, platform, socketio, bot_state,
         socketio.emit('bot_complete', results)
 
         # Emit pipeline summary
-        events_created = len(calendar_result.get('created', []))
+        events_created = len(notion_result.get('created', []))
         report_paths = {
             'pdf': pdf_path,
             'docx': docx_path
@@ -715,22 +715,22 @@ def run_local_pipeline(file_path, socketio, bot_state, language='auto',
             'status': 'done',
         })
 
-        # ── Step 9: Google Calendar Sync ─────────────────────
+        # ── Step 9: Notion Sync ──────────────────────────────
         socketio.emit('status_update', {
-            'step': 'calendar',
-            'message': 'Syncing deadlines to Google Calendar...',
+            'step': 'notion',
+            'message': 'Syncing action items to Notion...',
             'status': 'running',
         })
 
-        from calendar_sync import sync_to_calendar
-        calendar_result = sync_to_calendar(insights, socketio=socketio,
-                                           meeting_type=meeting_type)
+        from notion_sync import sync_to_notion
+        notion_result = sync_to_notion(insights, socketio=socketio,
+                                       meeting_type=meeting_type)
 
         socketio.emit('status_update', {
-            'step': 'calendar',
-            'message': calendar_result.get('message', 'Calendar sync complete'),
+            'step': 'notion',
+            'message': notion_result.get('message', 'Notion sync complete'),
             'status': 'done',
-            'data': calendar_result,
+            'data': notion_result,
         })
 
         # ── Done: Send Results to UI & Summary ───────────────
@@ -748,7 +748,7 @@ def run_local_pipeline(file_path, socketio, bot_state, language='auto',
         socketio.emit('bot_complete', results)
 
         # Emit pipeline summary
-        events_created = len(calendar_result.get('created', []))
+        events_created = len(notion_result.get('created', []))
         report_paths = {
             'pdf': pdf_path,
             'docx': docx_path

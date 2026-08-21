@@ -7,7 +7,7 @@ import {
   UploadSimple,
   FilePdf,
   FileDoc,
-  CalendarBlank,
+  NotionLogo,
   Users,
   CheckSquare,
   Bookmark,
@@ -100,7 +100,7 @@ const PIPELINE_STEPS = [
   { id: "transcribing", label: "Transcribing Audio" },
   { id: "extracting", label: "Extracting Insights" },
   { id: "reporting", label: "Generating Reports" },
-  { id: "calendar", label: "Calendar Sync" }
+  { id: "notion", label: "Notion Sync" }
 ];
 
 const INITIAL_TIMELINE: Record<string, StepState> = {
@@ -111,7 +111,7 @@ const INITIAL_TIMELINE: Record<string, StepState> = {
   transcribing: { status: "idle", message: "Waiting...", title: "Transcribing Audio" },
   extracting: { status: "idle", message: "Waiting...", title: "Extracting Insights" },
   reporting: { status: "idle", message: "Waiting...", title: "Generating Reports" },
-  calendar: { status: "idle", message: "Waiting...", title: "Calendar Sync" }
+  notion: { status: "idle", message: "Waiting...", title: "Notion Sync" }
 };
 
 // ── Apple Style Card Container ──────────────────────────────
@@ -146,7 +146,7 @@ export default function Extractor() {
   const [status, setStatus] = useState("idle");
   const [error, setError] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<Record<string, StepState>>(INITIAL_TIMELINE);
-  const [calendarSyncDetails, setCalendarSyncDetails] = useState<SyncMessage | null>(null);
+  const [notionSyncDetails, setNotionSyncDetails] = useState<SyncMessage | null>(null);
   const [backendOffline, setBackendOffline] = useState(false);
   
   // Results
@@ -217,9 +217,9 @@ export default function Extractor() {
       });
 
       // Special parsing for calendar status data
-      if (data.step === "calendar" && data.status === "done") {
+      if (data.step === "notion" && data.status === "done") {
         if (data.message && typeof data.message === "object") {
-          setCalendarSyncDetails(data.message as SyncMessage);
+          setNotionSyncDetails(data.message as SyncMessage);
         }
       }
     });
@@ -402,7 +402,7 @@ export default function Extractor() {
 
     setError(null);
     setResults(null);
-    setCalendarSyncDetails(null);
+    setNotionSyncDetails(null);
     setTimeline(INITIAL_TIMELINE);
     setLiveChunks([]);  // Reset live transcript on new run
 
@@ -915,7 +915,7 @@ export default function Extractor() {
               <BentoCard>
                 <div className="flex justify-between items-center border-b border-[#e0e0e0] pb-3">
                   <div className="flex items-center gap-2.5">
-                    <CalendarBlank size={18} className="text-[#0066cc]" />
+                    <NotionLogo size={18} className="text-[#0066cc]" />
                     <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Deadlines</h3>
                   </div>
                   <span className="bg-[#f5f5f7] border border-[#e0e0e0] text-[#1d1d1f] text-xs px-2.5 py-0.5 rounded-full font-bold">
@@ -1129,7 +1129,7 @@ export default function Extractor() {
               </AnimatePresence>
             </div>
 
-            {/* Downloads & Calendar Sync Status */}
+            {/* Downloads & Notion Sync Status */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               {/* Download PDF & Word */}
               <BentoCard className="md:col-span-2">
@@ -1166,33 +1166,33 @@ export default function Extractor() {
                 </div>
               </BentoCard>
 
-              {/* Calendar Sync Panel */}
+              {/* Notion Sync Panel */}
               <BentoCard>
                 <div className="flex items-center gap-2.5">
-                  <CalendarBlank size={18} className="text-[#0066cc]" />
-                  <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Google Calendar Sync</h3>
+                  <NotionLogo size={18} className="text-[#0066cc]" />
+                  <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Google Notion Sync</h3>
                 </div>
                 
-                {calendarSyncDetails ? (
+                {notionSyncDetails ? (
                   <div className="flex flex-col gap-3">
-                    <span className="text-[13px] font-semibold text-[#1d1d1f] leading-snug">{calendarSyncDetails.message || "Synced successfully."}</span>
+                    <span className="text-[13px] font-semibold text-[#1d1d1f] leading-snug">{notionSyncDetails.message || "Synced successfully."}</span>
                     
-                    {calendarSyncDetails.deadlines_added && calendarSyncDetails.deadlines_added.length > 0 && (
+                    {notionSyncDetails.deadlines_added && notionSyncDetails.deadlines_added.length > 0 && (
                       <div className="flex flex-col gap-1 mt-1">
                         <span className="text-[10px] font-bold text-[#7a7a7a] uppercase tracking-wider">Synced Deadlines</span>
                         <ul className="text-[13px] text-[#7a7a7a] list-disc pl-4 flex flex-col gap-0.5 font-medium">
-                          {calendarSyncDetails.deadlines_added.map((d, i) => (
+                          {notionSyncDetails.deadlines_added.map((d, i) => (
                             <li key={i}>{d}</li>
                           ))}
                         </ul>
                       </div>
                     )}
 
-                    {calendarSyncDetails.actions_added && calendarSyncDetails.actions_added.length > 0 && (
+                    {notionSyncDetails.actions_added && notionSyncDetails.actions_added.length > 0 && (
                       <div className="flex flex-col gap-1 mt-1">
                         <span className="text-[10px] font-bold text-[#7a7a7a] uppercase tracking-wider">Synced Actions</span>
                         <ul className="text-[13px] text-[#7a7a7a] list-disc pl-4 flex flex-col gap-0.5 font-medium">
-                          {calendarSyncDetails.actions_added.map((a, i) => (
+                          {notionSyncDetails.actions_added.map((a, i) => (
                             <li key={i}>{a}</li>
                           ))}
                         </ul>

@@ -8,7 +8,7 @@ import {
   Layout,
   Rocket,
   Archive,
-  CalendarBlank
+  NotionLogo
 } from "@phosphor-icons/react";
 
 export default function Sidebar() {
@@ -18,7 +18,7 @@ export default function Sidebar() {
     { href: "/", label: "Dashboard", icon: Layout },
     { href: "/extractor", label: "New Extraction", icon: Rocket },
     { href: "/reports", label: "Reports Archive", icon: Archive },
-    { href: "/calendar", label: "Calendar Sync", icon: CalendarBlank },
+    { href: "/notion", label: "Notion Sync", icon: NotionLogo },
   ];
 
   return (

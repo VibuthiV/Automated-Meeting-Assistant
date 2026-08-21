@@ -29,10 +29,8 @@ imageio-ffmpeg==0.6.0
 # Then pull the model:  ollama pull mistral
 ollama==0.5.1
 
-# --- Google Calendar Integration ---
-google-api-python-client==2.170.0
-google-auth-httplib2==0.2.0
-google-auth-oauthlib==1.2.1
+# --- Notion Integration ---
+notion-client==2.2.1
 
 # --- Report Generation ---
 reportlab==4.4.0

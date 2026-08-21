@@ -5,7 +5,7 @@ import Link from "next/link";
 import {
   Rocket,
   Archive,
-  CalendarBlank,
+  NotionLogo,
   FilePdf,
   FileDoc,
   Clock,
@@ -103,7 +103,7 @@ export default function Dashboard() {
         </h1>
         
         <p className="text-[17px] leading-[1.47] text-[#7a7a7a] max-w-xl">
-          Deploy an autonomous bot that joins, records, and transcribes your Zoom, Meet, and Teams calls. Instantly extract summaries, deadlines, and push action items directly to Google Calendar.
+          Deploy an autonomous bot that joins, records, and transcribes your Zoom, Meet, and Teams calls. Instantly extract summaries, deadlines, and push action items directly to Notion.
         </p>
         
         {botRunning && (
@@ -131,7 +131,7 @@ export default function Dashboard() {
 
         <div className="bg-white border border-[#e0e0e0] rounded-[18px] p-6 flex flex-col gap-2">
           <span className="text-[11px] font-semibold text-[#7a7a7a] uppercase tracking-wider">Sync Integrations</span>
-          <span className="text-[34px] font-semibold text-[#1d1d1f] tracking-tight leading-none mt-1">Google Cal</span>
+          <span className="text-[34px] font-semibold text-[#1d1d1f] tracking-tight leading-none mt-1">Notion</span>
           <span className="text-[13px] text-[#7a7a7a] mt-1">Auto-transfers deadlines</span>
         </div>
 
@@ -192,19 +192,19 @@ export default function Dashboard() {
           </Link>
         </div>
 
-        {/* Calendar Card */}
+        {/* Notion Card */}
         <div className="bg-[#f5f5f7] rounded-[18px] border border-[#e0e0e0] p-6 flex flex-col justify-between min-h-[280px] gap-8">
           <div className="flex flex-col gap-3">
             <div className="w-10 h-10 rounded-[11px] bg-white border border-[#e0e0e0] text-[#1d1d1f] flex items-center justify-center">
-              <CalendarBlank size={20} weight="fill" />
+              <NotionLogo size={20} weight="fill" />
             </div>
-            <h3 className="text-[17px] font-semibold text-[#1d1d1f] tracking-tight font-display">Calendar Sync</h3>
+            <h3 className="text-[17px] font-semibold text-[#1d1d1f] tracking-tight font-display">Notion Sync</h3>
             <p className="text-[13px] text-[#7a7a7a] leading-relaxed">
-              Configure calendar credentials and verify task syncing settings for your account.
+              Configure Notion credentials and verify task syncing settings for your database.
             </p>
           </div>
           <Link
-            href="/calendar"
+            href="/notion"
             className="w-full border border-[#0066cc] text-[#0066cc] rounded-full py-3 px-6 text-[14px] font-medium transition-all text-center hover:bg-[#0066cc]/5 apple-active-scale"
           >
             Manage Integration
