@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "generate:diagram": "npx -y @mermaid-js/mermaid-cli -i diagrams/workflow.mmd -o diagrams/workflow.png"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.10",

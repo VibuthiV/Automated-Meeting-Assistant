@@ -283,7 +283,7 @@ def run_pipeline(meeting_url, platform, socketio, bot_state,
         # ── Step 7: Extract Insights & Translate ─────────────
         socketio.emit('status_update', {
             'step': 'extracting',
-            'message': 'Analyzing transcript with LLaMA 3.3 (via Groq)...',
+            'message': 'Analyzing transcript with Groq LLM...',
             'status': 'running',
         })
 
@@ -664,7 +664,7 @@ def run_local_pipeline(file_path, socketio, bot_state, language='auto',
         # ── Step 7: Extract Insights & Translate ─────────────
         socketio.emit('status_update', {
             'step': 'extracting',
-            'message': 'Analyzing transcript with LLaMA 3.3 (via Groq)...',
+            'message': 'Analyzing transcript with Groq LLM...',
             'status': 'running',
         })
 
