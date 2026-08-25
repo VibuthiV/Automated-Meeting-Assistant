@@ -494,22 +494,37 @@ def _classify_via_llm(signals):
         '{"field_type": "...", "suggested_value": "..." or null}'
     )
 
+    model = os.getenv('GROQ_MODEL', 'groq/compound').strip()
+    fallback_models = [model, 'groq/compound', 'groq/compound-mini', 'qwen/qwen3.6-27b', 'llama-3.3-70b-versatile']
+
     try:
-        response = client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You classify web form fields. Return ONLY valid JSON, "
-                        "no markdown, no explanation."
-                    ),
-                },
-                {"role": "user", "content": prompt},
-            ],
-            temperature=0.0,
-            max_tokens=200,
-        )
+        response = None
+        for m in dict.fromkeys(fallback_models):
+            try:
+                response = client.chat.completions.create(
+                    model=m,
+                    messages=[
+                        {
+                            "role": "system",
+                            "content": (
+                                "You classify web form fields. Return ONLY valid JSON, "
+                                "no markdown, no explanation."
+                            ),
+                        },
+                        {"role": "user", "content": prompt},
+                    ],
+                    temperature=0.0,
+                    max_tokens=200,
+                )
+                break
+            except Exception as model_err:
+                err_s = str(model_err)
+                if "model_not_found" in err_s or "does not exist" in err_s or "404" in err_s:
+                    continue
+                raise model_err
+
+        if not response:
+            return {'field_type': 'unknown', 'confidence': 'low', 'suggested_value': None}
 
         raw = response.choices[0].message.content.strip()
 

@@ -1,0 +1,15 @@
+flowchart LR
+  A[Meeting Source: Zoom/Teams/Google Meet] --> B[Join Agent / Recorder]
+  B --> C[Recording - recorder.py]
+  C --> D[Chunking & Preprocessing - ffmpeg_setup.py]
+  D --> E[Transcription - transcriber.py]
+  E --> F[Speaker Diarization - diarizer.py]
+  F --> G[Content Extraction - extractor.py]
+  G --> H[Report Generation - reporter.py]
+  H --> I[Save Reports - reports/]
+  H --> J[Calendar Sync - calendar_sync.py]
+  J --> K[Platform Integrations - platforms/*]
+  G --> L[Web UI - src/app/extractor/page.tsx]
+  B --> M[Credentials & Config - credentials.json.example]
+  H --> N[Optional Human Review]
+  N --> I

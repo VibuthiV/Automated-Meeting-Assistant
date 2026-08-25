@@ -28,8 +28,16 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# Lazy-initialized Groq client
+# Lazy-initialized Groq client & model resolver
 _client = None
+_active_groq_model = None
+
+FALLBACK_GROQ_MODELS = [
+    "groq/compound",
+    "groq/compound-mini",
+    "qwen/qwen3.6-27b",
+    "openai/gpt-oss-120b",
+]
 
 
 def _get_client() -> Groq:
@@ -45,6 +53,74 @@ def _get_client() -> Groq:
             )
         _client = Groq(api_key=api_key)
     return _client
+
+
+def _get_groq_model() -> str:
+    """Returns the currently active or configured Groq model name."""
+    global _active_groq_model
+    if _active_groq_model:
+        return _active_groq_model
+    env_model = os.getenv("GROQ_MODEL")
+    if env_model:
+        _active_groq_model = env_model.strip()
+        return _active_groq_model
+    _active_groq_model = FALLBACK_GROQ_MODELS[0]
+    return _active_groq_model
+
+
+def _create_chat_completion(messages: list, temperature: float = 0.1, max_tokens: int = 3500):
+    """
+    Creates a Groq chat completion with automatic model fallback,
+    smart rate limit (429) exponential backoff, and payload size (413) fallback.
+    """
+    global _active_groq_model
+    client = _get_client()
+
+    models_to_try = []
+    current = _get_groq_model()
+    models_to_try.append(current)
+    for fm in FALLBACK_GROQ_MODELS:
+        if fm not in models_to_try:
+            models_to_try.append(fm)
+
+    last_err = None
+    for model_name in models_to_try:
+        max_rate_limit_attempts = 3
+        for rl_attempt in range(max_rate_limit_attempts):
+            try:
+                response = client.chat.completions.create(
+                    model=model_name,
+                    messages=messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                )
+                if _active_groq_model != model_name:
+                    print(f"[Extractor] Active Groq model set to '{model_name}'")
+                    _active_groq_model = model_name
+                return response
+            except Exception as e:
+                err_str = str(e)
+                last_err = e
+
+                # Rate limit (429): wait and retry same model
+                if "429" in err_str or "rate_limit_exceeded" in err_str or "Rate limit" in err_str:
+                    wait_sec = 2.5 * (rl_attempt + 1)
+                    match = re.search(r"try again in ([\d\.]+)s", err_str, re.IGNORECASE)
+                    if match:
+                        try:
+                            wait_sec = float(match.group(1)) + 0.5
+                        except ValueError:
+                            pass
+                    print(f"[Extractor] Rate limit 429 on '{model_name}'. Waiting {wait_sec:.2f}s (attempt {rl_attempt+1}/{max_rate_limit_attempts})...")
+                    time.sleep(wait_sec)
+                    continue
+
+                # Model not found (404), Request Too Large (413), or other API error: try next fallback model
+                print(f"[Extractor] Groq model '{model_name}' error: {err_str[:120]}... Trying next fallback model...")
+                break
+
+    if last_err:
+        raise last_err
 
 
 # ══════════════════════════════════════════════════════════════
@@ -442,8 +518,7 @@ def extract_insights(transcript: str, meeting_type: str = 'corporate') -> dict:
 def _auto_classify(transcript: str) -> str:
     """Ask the LLM to classify the meeting type from the first ~3000 chars."""
     try:
-        response = _get_client().chat.completions.create(
-            model='llama-3.3-70b-versatile',
+        response = _create_chat_completion(
             messages=[
                 {'role': 'system', 'content': 'You classify meeting transcripts. Return ONLY valid JSON.'},
                 {'role': 'user', 'content': _build_prompt_auto_classify(transcript)},
@@ -491,8 +566,7 @@ def translate_insights(insights: dict, source_language: str) -> dict:
             f"Return the translated JSON:"
         )
 
-        response = _get_client().chat.completions.create(
-            model="llama-3.3-70b-versatile",
+        response = _create_chat_completion(
             messages=[
                 {"role": "system", "content": "You are a professional translator. Return ONLY valid JSON."},
                 {"role": "user", "content": prompt},
@@ -568,8 +642,7 @@ def _call_groq_with_retries(transcript: str, today: str, max_retries: int = 3,
     for attempt in range(1, max_retries + 1):
         try:
             if attempt == 1:
-                response = _get_client().chat.completions.create(
-                    model='llama-3.3-70b-versatile',
+                response = _create_chat_completion(
                     messages=[
                         {'role': 'system', 'content': system},
                         {'role': 'user', 'content': build_fn(transcript, today)},
@@ -578,8 +651,7 @@ def _call_groq_with_retries(transcript: str, today: str, max_retries: int = 3,
                     max_tokens=3500,
                 )
             elif attempt == 2:
-                response = _get_client().chat.completions.create(
-                    model='llama-3.3-70b-versatile',
+                response = _create_chat_completion(
                     messages=[
                         {'role': 'system',
                          'content': 'Return ONLY valid JSON. No markdown, no backticks, no explanation.'},
@@ -590,8 +662,7 @@ def _call_groq_with_retries(transcript: str, today: str, max_retries: int = 3,
                     max_tokens=2500,
                 )
             else:
-                response = _get_client().chat.completions.create(
-                    model='llama-3.3-70b-versatile',
+                response = _create_chat_completion(
                     messages=[
                         {'role': 'system', 'content': 'Output ONLY valid JSON. Nothing else.'},
                         {'role': 'user',
@@ -616,7 +687,7 @@ def _call_groq_with_retries(transcript: str, today: str, max_retries: int = 3,
         except Exception as e:
             print(f"[Extractor] Attempt {attempt} error: {e}")
             if attempt < max_retries:
-                time.sleep(1 * attempt)
+                time.sleep(2.5 * attempt)
 
     print('[Extractor] All retries exhausted — returning None')
     return None
@@ -943,16 +1014,18 @@ def _parse_date_str(date_str: str, today_str: str) -> str:
 CHUNK_OVERLAP = 500  # characters of overlap between chunks
 
 
-def _chunk_transcript(transcript: str, max_chars: int = 12000) -> list:
+def _chunk_transcript(transcript: str, max_chars: int = 8000) -> list:
     """Split long transcripts into overlapping chunks (500-char overlap)."""
     if len(transcript) <= max_chars:
         return [transcript]
 
-    chunks  = []
-    start   = 0
+    chunks = []
+    start = 0
     while start < len(transcript):
         end = start + max_chars
         chunks.append(transcript[start:end])
+        if end >= len(transcript):
+            break
         start = end - CHUNK_OVERLAP
 
     print(f"[Extractor] Split into {len(chunks)} chunks ({CHUNK_OVERLAP} char overlap)")

@@ -20,7 +20,13 @@ import {
   CheckCircle,
   Play,
   WarningOctagon,
-  Sparkle
+  Sparkle,
+  Copy,
+  Check,
+  SquaresFour,
+  Lightbulb,
+  FileText,
+  Quotes
 } from "@phosphor-icons/react";
 import { motion, AnimatePresence } from "motion/react";
 
@@ -82,6 +88,7 @@ interface Results {
   follow_ups?: (FollowUp | string)[];
   risks_mentioned?: (Risk | string)[];
   transcript?: string;
+  meeting_type?: string;
 }
 
 interface StepState {
@@ -126,6 +133,948 @@ function BentoCard({ children, className = "" }: BentoCardProps) {
     <div className={`bg-white border border-[#e0e0e0] rounded-[18px] p-6 md:p-8 flex flex-col gap-6 h-full ${className}`}>
       {children}
     </div>
+  );
+}
+
+// ── Avatar Color & Initials Generators ────────────────────────
+const AVATAR_GRADIENTS = [
+  "from-blue-500 to-indigo-600",
+  "from-sky-500 to-blue-600",
+  "from-purple-500 to-indigo-600",
+  "from-emerald-500 to-teal-600",
+  "from-amber-500 to-orange-600",
+  "from-rose-500 to-[#dc2626]",
+];
+
+function getAvatarBg(name?: string) {
+  if (!name) return "from-gray-400 to-gray-600";
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = name.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  const idx = Math.abs(hash) % AVATAR_GRADIENTS.length;
+  return AVATAR_GRADIENTS[idx];
+}
+
+function getInitials(name?: string) {
+  if (!name || !name.trim()) return "?";
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return name.slice(0, 2).toUpperCase();
+}
+
+// ── Extracted Insights Workspace Component ────────────────────
+
+function ExtractedInsightsView({
+  results,
+  calendarSyncDetails,
+  hasPdf,
+  hasDocx,
+  isTranscriptOpen,
+  setIsTranscriptOpen,
+}: {
+  results: Results;
+  calendarSyncDetails: SyncMessage | null;
+  hasPdf: boolean;
+  hasDocx: boolean;
+  isTranscriptOpen: boolean;
+  setIsTranscriptOpen: (open: boolean) => void;
+}) {
+  const [activeTab, setActiveTab] = useState<"overview" | "tasks" | "decisions" | "risks" | "transcript">("overview");
+  const [taskFilter, setTaskFilter] = useState<"all" | "high" | "pending" | "completed">("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [copiedSummary, setCopiedSummary] = useState(false);
+  const [completedMap, setCompletedMap] = useState<Record<number, boolean>>({});
+
+  const actionItems = results.action_items || [];
+  const deadlines = results.deadlines || [];
+  const decisions = results.decisions || [];
+  const keyTopics = results.key_topics || [];
+  const risks = results.risks_mentioned || [];
+  const followUps = results.follow_ups || [];
+  const participants = results.participants || [];
+
+  const highPriorityCount =
+    actionItems.filter((a) => (a.priority || "").toLowerCase() === "high").length +
+    deadlines.filter((d) => (d.priority || "").toLowerCase() === "high").length;
+
+  const completedCount = actionItems.filter((item, idx) => completedMap[idx] || item.status === "completed").length;
+
+  const handleToggleTask = (idx: number) => {
+    setCompletedMap((prev) => ({ ...prev, [idx]: !prev[idx] }));
+  };
+
+  const handleCopySummary = () => {
+    let summaryText = `MEETING SUMMARY:\n${results.meeting_summary || ""}\n\n`;
+    if (actionItems.length > 0) {
+      summaryText +=
+        `ACTION ITEMS:\n` +
+        actionItems.map((a) => `- [ ] ${a.task} (Assigned to: ${a.assigned_to || "N/A"}, Due: ${a.due_date || "N/A"})`).join("\n") +
+        "\n\n";
+    }
+    if (decisions.length > 0) {
+      summaryText +=
+        `KEY DECISIONS:\n` + decisions.map((d) => `- ${typeof d === "string" ? d : d.decision}`).join("\n");
+    }
+    navigator.clipboard.writeText(summaryText);
+    setCopiedSummary(true);
+    setTimeout(() => setCopiedSummary(false), 2500);
+  };
+
+  const filteredActionItems = actionItems.filter((item, idx) => {
+    const isCompleted = completedMap[idx] || item.status === "completed";
+    const prio = (item.priority || "medium").toLowerCase();
+
+    if (taskFilter === "high" && prio !== "high") return false;
+    if (taskFilter === "pending" && isCompleted) return false;
+    if (taskFilter === "completed" && !isCompleted) return false;
+
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      const matchTask = (item.task || "").toLowerCase().includes(q);
+      const matchAssignee = (item.assigned_to || "").toLowerCase().includes(q);
+      return matchTask || matchAssignee;
+    }
+    return true;
+  });
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+      className="flex flex-col gap-8 mt-4 border-t border-[#e0e0e0] pt-10"
+    >
+      {/* ── Top Header & Quick Action Toolbar ───────────────── */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gradient-to-r from-[#fafafc] via-white to-[#f5f5f7] p-6 rounded-[20px] border border-[#e0e0e0] shadow-sm">
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-[12px] bg-gradient-to-br from-[#0066cc] to-blue-700 text-white flex items-center justify-center shadow-md shadow-blue-500/20">
+              <Sparkle size={20} weight="fill" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-[22px] font-semibold text-[#1d1d1f] font-display tracking-tight">
+                  Extracted Session Insights
+                </h2>
+                <span className="bg-[#0066cc]/10 text-[#0066cc] border border-[#0066cc]/20 text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full">
+                  {results.meeting_type || "Corporate"}
+                </span>
+              </div>
+              <p className="text-[13px] text-[#7a7a7a]">
+                Structured intelligence synthesized from meeting recording & transcript
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Toolbar buttons */}
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <button
+            type="button"
+            onClick={handleCopySummary}
+            className="flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-[#fafafc] border border-[#e0e0e0] hover:border-[#0066cc]/40 text-[#1d1d1f] rounded-[12px] text-[13px] font-medium shadow-sm transition-all apple-active-scale"
+          >
+            {copiedSummary ? <Check size={16} className="text-emerald-600" /> : <Copy size={16} className="text-[#0066cc]" />}
+            <span>{copiedSummary ? "Copied!" : "Copy Summary & Tasks"}</span>
+          </button>
+
+          <a
+            href="/download/pdf"
+            className="flex items-center gap-2 px-4 py-2.5 bg-red-50 hover:bg-red-100/70 border border-red-200 text-red-700 rounded-[12px] text-[13px] font-medium transition-all apple-active-scale"
+          >
+            <FilePdf size={18} weight="fill" className="text-red-600" />
+            <span>PDF</span>
+          </a>
+
+          <a
+            href="/download/docx"
+            className="flex items-center gap-2 px-4 py-2.5 bg-blue-50 hover:bg-blue-100/70 border border-blue-200 text-blue-700 rounded-[12px] text-[13px] font-medium transition-all apple-active-scale"
+          >
+            <FileDoc size={18} weight="fill" className="text-blue-600" />
+            <span>Word</span>
+          </a>
+        </div>
+      </div>
+
+      {/* ── KPI Overview Cards ──────────────────────────────── */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {/* Participants Metric */}
+        <div className="bg-white border border-[#e0e0e0] hover:border-[#0066cc]/30 p-5 rounded-[16px] flex flex-col gap-3 transition-all shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-[12px] font-semibold text-[#7a7a7a] uppercase tracking-wider">Participants</span>
+            <div className="w-8 h-8 rounded-full bg-blue-50 text-[#0066cc] flex items-center justify-center">
+              <Users size={16} weight="fill" />
+            </div>
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-[26px] font-bold text-[#1d1d1f] font-display">{participants.length}</span>
+            <span className="text-[12px] text-[#7a7a7a]">Attendees</span>
+          </div>
+          <div className="flex items-center -space-x-2 overflow-hidden pt-1">
+            {participants.slice(0, 4).map((p, i) => (
+              <div
+                key={i}
+                title={p}
+                className={`w-7 h-7 rounded-full bg-gradient-to-br ${getAvatarBg(p)} text-white text-[10px] font-bold flex items-center justify-center border-2 border-white shadow-xs`}
+              >
+                {getInitials(p)}
+              </div>
+            ))}
+            {participants.length > 4 && (
+              <div className="w-7 h-7 rounded-full bg-[#f5f5f7] border-2 border-white text-[#1d1d1f] text-[10px] font-bold flex items-center justify-center">
+                +{participants.length - 4}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Action Items Metric */}
+        <div className="bg-white border border-[#e0e0e0] hover:border-[#0066cc]/30 p-5 rounded-[16px] flex flex-col gap-3 transition-all shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-[12px] font-semibold text-[#7a7a7a] uppercase tracking-wider">Action Items</span>
+            <div className="w-8 h-8 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center">
+              <CheckSquare size={16} weight="fill" />
+            </div>
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-[26px] font-bold text-[#1d1d1f] font-display">{actionItems.length}</span>
+            <span className="text-[12px] text-[#7a7a7a]">{completedCount} Completed</span>
+          </div>
+          <div className="w-full bg-[#f5f5f7] h-1.5 rounded-full overflow-hidden">
+            <div
+              className="bg-emerald-500 h-full rounded-full transition-all duration-500"
+              style={{ width: `${actionItems.length > 0 ? (completedCount / actionItems.length) * 100 : 0}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Deadlines Metric */}
+        <div className="bg-white border border-[#e0e0e0] hover:border-[#0066cc]/30 p-5 rounded-[16px] flex flex-col gap-3 transition-all shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-[12px] font-semibold text-[#7a7a7a] uppercase tracking-wider">Deadlines</span>
+            <div className="w-8 h-8 rounded-full bg-purple-50 text-purple-600 flex items-center justify-center">
+              <CalendarBlank size={16} weight="fill" />
+            </div>
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-[26px] font-bold text-[#1d1d1f] font-display">{deadlines.length}</span>
+            <span className="text-[12px] text-[#7a7a7a]">Target dates</span>
+          </div>
+          <div className="text-[11px] font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded w-max">
+            {highPriorityCount > 0 ? `🔥 ${highPriorityCount} High Priority` : "All Normal Priority"}
+          </div>
+        </div>
+
+        {/* Decisions & Topics Metric */}
+        <div className="bg-white border border-[#e0e0e0] hover:border-[#0066cc]/30 p-5 rounded-[16px] flex flex-col gap-3 transition-all shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-[12px] font-semibold text-[#7a7a7a] uppercase tracking-wider">Decisions & Topics</span>
+            <div className="w-8 h-8 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center">
+              <Lightbulb size={16} weight="fill" />
+            </div>
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-[26px] font-bold text-[#1d1d1f] font-display">{decisions.length + keyTopics.length}</span>
+            <span className="text-[12px] text-[#7a7a7a]">Key Takeaways</span>
+          </div>
+          <div className="flex gap-2 text-[10px] font-medium text-[#7a7a7a]">
+            <span>{decisions.length} Decisions</span>
+            <span>•</span>
+            <span>{keyTopics.length} Topics</span>
+          </div>
+        </div>
+      </div>
+
+      {/* ── Segmented Control Workspace Tabs ─────────────────── */}
+      <div className="flex items-center justify-between border-b border-[#e0e0e0] pb-2 overflow-x-auto gap-2">
+        <div className="flex items-center gap-1.5 p-1 bg-[#f5f5f7] rounded-[14px] border border-[#e0e0e0]">
+          <button
+            type="button"
+            onClick={() => setActiveTab("overview")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-[10px] text-[13px] font-medium transition-all ${
+              activeTab === "overview" ? "bg-white text-[#1d1d1f] shadow-sm font-semibold" : "text-[#7a7a7a] hover:text-[#1d1d1f]"
+            }`}
+          >
+            <SquaresFour size={16} weight={activeTab === "overview" ? "fill" : "regular"} />
+            <span>Overview</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("tasks")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-[10px] text-[13px] font-medium transition-all ${
+              activeTab === "tasks" ? "bg-white text-[#1d1d1f] shadow-sm font-semibold" : "text-[#7a7a7a] hover:text-[#1d1d1f]"
+            }`}
+          >
+            <CheckSquare size={16} weight={activeTab === "tasks" ? "fill" : "regular"} />
+            <span>Tasks & Deadlines</span>
+            <span className="bg-[#0066cc]/10 text-[#0066cc] text-[10px] font-bold px-2 py-0.2 rounded-full">
+              {actionItems.length + deadlines.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("decisions")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-[10px] text-[13px] font-medium transition-all ${
+              activeTab === "decisions" ? "bg-white text-[#1d1d1f] shadow-sm font-semibold" : "text-[#7a7a7a] hover:text-[#1d1d1f]"
+            }`}
+          >
+            <Lightbulb size={16} weight={activeTab === "decisions" ? "fill" : "regular"} />
+            <span>Decisions & Topics</span>
+            <span className="bg-purple-100 text-purple-700 text-[10px] font-bold px-2 py-0.2 rounded-full">
+              {decisions.length + keyTopics.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("risks")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-[10px] text-[13px] font-medium transition-all ${
+              activeTab === "risks" ? "bg-white text-[#1d1d1f] shadow-sm font-semibold" : "text-[#7a7a7a] hover:text-[#1d1d1f]"
+            }`}
+          >
+            <Warning size={16} weight={activeTab === "risks" ? "fill" : "regular"} />
+            <span>Risks & Follow-ups</span>
+            {(risks.length > 0 || followUps.length > 0) && (
+              <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-0.2 rounded-full">
+                {risks.length + followUps.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("transcript")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-[10px] text-[13px] font-medium transition-all ${
+              activeTab === "transcript" ? "bg-white text-[#1d1d1f] shadow-sm font-semibold" : "text-[#7a7a7a] hover:text-[#1d1d1f]"
+            }`}
+          >
+            <FileText size={16} weight={activeTab === "transcript" ? "fill" : "regular"} />
+            <span>Transcript & Export</span>
+          </button>
+        </div>
+      </div>
+
+      {/* ── Tab Content Views ────────────────────────────────── */}
+      <AnimatePresence mode="wait">
+        {/* OVERVIEW TAB */}
+        {activeTab === "overview" && (
+          <motion.div
+            key="overview"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.2 }}
+            className="flex flex-col gap-6"
+          >
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {/* Executive Summary Card */}
+              <div className="md:col-span-2 bg-gradient-to-br from-white via-white to-[#fafafc] border border-[#e0e0e0] rounded-[20px] p-6 md:p-8 flex flex-col gap-4 shadow-sm relative overflow-hidden">
+                <div className="flex items-center justify-between border-b border-[#f0f0f0] pb-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-[10px] bg-blue-50 text-[#0066cc] flex items-center justify-center">
+                      <Quotes size={20} weight="fill" />
+                    </div>
+                    <h3 className="text-[18px] font-semibold text-[#1d1d1f] font-display">Executive Summary</h3>
+                  </div>
+                  <span className="text-[12px] text-[#7a7a7a] font-medium bg-[#f5f5f7] px-3 py-1 rounded-full border border-[#e0e0e0]">
+                    AI Synthesized
+                  </span>
+                </div>
+                <p className="text-[15px] text-[#1d1d1f] leading-[1.65] whitespace-pre-wrap font-normal">
+                  {results.meeting_summary || "No executive summary extracted for this meeting session."}
+                </p>
+              </div>
+
+              {/* Attendees Card */}
+              <div className="bg-white border border-[#e0e0e0] rounded-[20px] p-6 flex flex-col gap-4 shadow-sm">
+                <div className="flex items-center justify-between border-b border-[#f0f0f0] pb-4">
+                  <div className="flex items-center gap-2.5">
+                    <Users size={18} className="text-[#0066cc]" />
+                    <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Participants</h3>
+                  </div>
+                  <span className="bg-[#f5f5f7] text-[#1d1d1f] text-xs font-bold px-2 py-0.5 rounded-full border border-[#e0e0e0]">
+                    {participants.length}
+                  </span>
+                </div>
+
+                <div className="flex flex-col gap-2.5 max-h-[300px] overflow-y-auto pr-1">
+                  {participants.length > 0 ? (
+                    participants.map((person, idx) => (
+                      <div key={idx} className="flex items-center gap-3 p-2.5 rounded-[12px] bg-[#fafafc] border border-[#f0f0f0]">
+                        <div className={`w-8 h-8 rounded-full bg-gradient-to-br ${getAvatarBg(person)} text-white text-[11px] font-bold flex items-center justify-center shrink-0 shadow-xs`}>
+                          {getInitials(person)}
+                        </div>
+                        <span className="text-[13px] font-semibold text-[#1d1d1f]">{person}</span>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="text-xs text-[#7a7a7a]">No participants listed in transcript.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Quick Action Items & Key Decisions Summary Row */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* High-Priority / Recent Action Items */}
+              <div className="bg-white border border-[#e0e0e0] rounded-[20px] p-6 flex flex-col gap-4 shadow-sm">
+                <div className="flex items-center justify-between border-b border-[#f0f0f0] pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <CheckSquare size={18} className="text-[#0066cc]" />
+                    <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Top Action Items</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("tasks")}
+                    className="text-[12px] font-semibold text-[#0066cc] hover:underline flex items-center gap-1"
+                  >
+                    <span>View All ({actionItems.length})</span>
+                    <ArrowRight size={12} />
+                  </button>
+                </div>
+
+                <div className="flex flex-col gap-3">
+                  {actionItems.slice(0, 4).map((item, idx) => {
+                    const isDone = completedMap[idx] || item.status === "completed";
+                    const prio = (item.priority || "medium").toLowerCase();
+                    return (
+                      <div
+                        key={idx}
+                        onClick={() => handleToggleTask(idx)}
+                        className={`p-3.5 rounded-[14px] border transition-all cursor-pointer flex items-start gap-3 ${
+                          isDone ? "bg-[#fafafc] border-[#e0e0e0] opacity-75" : "bg-white border-[#e0e0e0] hover:border-[#0066cc]/40 shadow-2xs"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isDone}
+                          onChange={() => {}}
+                          className="mt-0.5 accent-[#0066cc] w-4 h-4 rounded cursor-pointer"
+                        />
+                        <div className="flex flex-col gap-1 flex-1">
+                          <span className={`text-[13px] font-medium text-[#1d1d1f] leading-snug ${isDone ? "line-through text-[#7a7a7a]" : ""}`}>
+                            {item.task}
+                          </span>
+                          <div className="flex items-center gap-2 text-[10px] text-[#7a7a7a]">
+                            {item.assigned_to && (
+                              <span className="bg-[#f5f5f7] px-2 py-0.5 rounded border border-[#e0e0e0] font-semibold text-[#1d1d1f]">
+                                👤 {item.assigned_to}
+                              </span>
+                            )}
+                            {item.due_date && (
+                              <span className="bg-[#f5f5f7] px-2 py-0.5 rounded border border-[#e0e0e0]">
+                                📅 {item.due_date}
+                              </span>
+                            )}
+                            <span className={`px-2 py-0.5 rounded font-bold uppercase ${
+                              prio === "high" ? "bg-red-50 text-red-600 border border-red-200" : "bg-blue-50 text-[#0066cc] border border-blue-200"
+                            }`}>
+                              {prio}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {actionItems.length === 0 && <p className="text-xs text-[#7a7a7a]">No action items recorded.</p>}
+                </div>
+              </div>
+
+              {/* Key Decisions Highlight */}
+              <div className="bg-white border border-[#e0e0e0] rounded-[20px] p-6 flex flex-col gap-4 shadow-sm">
+                <div className="flex items-center justify-between border-b border-[#f0f0f0] pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <Lightbulb size={18} className="text-purple-600" />
+                    <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Key Decisions</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("decisions")}
+                    className="text-[12px] font-semibold text-[#0066cc] hover:underline flex items-center gap-1"
+                  >
+                    <span>View All ({decisions.length})</span>
+                    <ArrowRight size={12} />
+                  </button>
+                </div>
+
+                <div className="flex flex-col gap-3">
+                  {decisions.slice(0, 3).map((item, idx) => {
+                    const decText = typeof item === "string" ? item : item.decision;
+                    const madeBy = typeof item === "object" ? item.made_by : null;
+                    const impact = typeof item === "object" ? item.impact : null;
+
+                    return (
+                      <div key={idx} className="p-3.5 rounded-[14px] bg-[#fafafc] border border-[#e0e0e0] flex flex-col gap-1.5">
+                        <span className="text-[13px] font-semibold text-[#1d1d1f] leading-snug">{decText}</span>
+                        <div className="flex items-center gap-2 text-[10px] text-[#7a7a7a]">
+                          {madeBy && <span className="bg-white px-2 py-0.5 rounded border border-[#e0e0e0] font-medium text-[#1d1d1f]">👤 By: {madeBy}</span>}
+                          {impact && <span className="bg-purple-50 text-purple-700 px-2 py-0.5 rounded border border-purple-200 font-semibold">🎯 {impact}</span>}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {decisions.length === 0 && <p className="text-xs text-[#7a7a7a]">No decisions recorded.</p>}
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+
+        {/* TASKS & DEADLINES TAB */}
+        {activeTab === "tasks" && (
+          <motion.div
+            key="tasks"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.2 }}
+            className="flex flex-col gap-6"
+          >
+            {/* Filter toolbar */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 rounded-[16px] border border-[#e0e0e0]">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[12px] font-bold text-[#7a7a7a] uppercase mr-1">Filter:</span>
+                {(["all", "high", "pending", "completed"] as const).map((filterKey) => (
+                  <button
+                    key={filterKey}
+                    type="button"
+                    onClick={() => setTaskFilter(filterKey)}
+                    className={`px-3 py-1.5 rounded-full text-[12px] font-semibold capitalize transition-all ${
+                      taskFilter === filterKey
+                        ? "bg-[#0066cc] text-white shadow-xs"
+                        : "bg-[#f5f5f7] text-[#7a7a7a] hover:text-[#1d1d1f] hover:bg-[#e0e0e0]/60"
+                    }`}
+                  >
+                    {filterKey}
+                  </button>
+                ))}
+              </div>
+
+              {/* Search filter input */}
+              <div className="relative min-w-[240px]">
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search tasks or assignees..."
+                  className="w-full bg-[#f5f5f7] border border-[#e0e0e0] focus:border-[#0066cc] focus:bg-white text-[13px] text-[#1d1d1f] px-3.5 py-1.5 rounded-full outline-none transition-all placeholder-[#7a7a7a]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Action Items List */}
+              <div className="bg-white border border-[#e0e0e0] rounded-[20px] p-6 flex flex-col gap-4 shadow-sm">
+                <div className="flex items-center justify-between border-b border-[#f0f0f0] pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <CheckSquare size={18} className="text-[#0066cc]" />
+                    <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Action Items</h3>
+                  </div>
+                  <span className="bg-blue-50 text-[#0066cc] border border-blue-200 text-xs font-bold px-2.5 py-0.5 rounded-full">
+                    {filteredActionItems.length}
+                  </span>
+                </div>
+
+                <div className="flex flex-col gap-3 max-h-[480px] overflow-y-auto pr-1">
+                  {filteredActionItems.length > 0 ? (
+                    filteredActionItems.map((item, idx) => {
+                      const isDone = completedMap[idx] || item.status === "completed";
+                      const prio = (item.priority || "medium").toLowerCase();
+                      const assignee = item.assigned_to || "Unassigned";
+
+                      return (
+                        <div
+                          key={idx}
+                          className={`p-4 rounded-[14px] border flex items-start gap-3 transition-all ${
+                            isDone ? "bg-[#fafafc] border-[#e0e0e0]" : "bg-white border-[#e0e0e0] hover:border-[#0066cc]/40 shadow-xs"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isDone}
+                            onChange={() => handleToggleTask(idx)}
+                            className="mt-1 accent-[#0066cc] w-4 h-4 rounded cursor-pointer"
+                          />
+                          <div className="flex flex-col gap-2 flex-1">
+                            <span className={`text-[13.5px] font-semibold text-[#1d1d1f] leading-snug ${isDone ? "line-through text-[#7a7a7a]" : ""}`}>
+                              {item.task}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium">
+                              <span className="flex items-center gap-1.5 bg-[#f5f5f7] text-[#1d1d1f] px-2.5 py-0.5 rounded-full border border-[#e0e0e0]">
+                                <div className={`w-4 h-4 rounded-full bg-gradient-to-br ${getAvatarBg(assignee)} text-white text-[8px] font-bold flex items-center justify-center`}>
+                                  {getInitials(assignee)}
+                                </div>
+                                <span>{assignee}</span>
+                              </span>
+                              {item.due_date && (
+                                <span className="bg-[#f5f5f7] text-[#1d1d1f] px-2.5 py-0.5 rounded-full border border-[#e0e0e0]">
+                                  📅 {item.due_date}
+                                </span>
+                              )}
+                              <span className={`px-2 py-0.5 rounded-full font-bold uppercase text-[9px] ${
+                                prio === "high"
+                                  ? "bg-red-50 text-red-600 border border-red-200"
+                                  : prio === "low"
+                                  ? "bg-emerald-50 text-emerald-600 border border-emerald-200"
+                                  : "bg-blue-50 text-[#0066cc] border border-blue-200"
+                              }`}>
+                                {prio}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <p className="text-xs text-[#7a7a7a] py-4 text-center">No action items match the active filter.</p>
+                  )}
+                </div>
+              </div>
+
+              {/* Deadlines List */}
+              <div className="bg-white border border-[#e0e0e0] rounded-[20px] p-6 flex flex-col gap-4 shadow-sm">
+                <div className="flex items-center justify-between border-b border-[#f0f0f0] pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <CalendarBlank size={18} className="text-purple-600" />
+                    <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Target Deadlines</h3>
+                  </div>
+                  <span className="bg-purple-50 text-purple-700 border border-purple-200 text-xs font-bold px-2.5 py-0.5 rounded-full">
+                    {deadlines.length}
+                  </span>
+                </div>
+
+                <div className="flex flex-col gap-3 max-h-[480px] overflow-y-auto pr-1">
+                  {deadlines.length > 0 ? (
+                    deadlines.map((item, idx) => {
+                      const prio = (item.priority || "medium").toLowerCase();
+                      const assignee = item.assigned_to || "Team";
+                      return (
+                        <div key={idx} className="p-4 rounded-[14px] bg-[#fafafc] border border-[#e0e0e0] flex items-start justify-between gap-3">
+                          <div className="flex flex-col gap-2 flex-1">
+                            <span className="text-[13.5px] font-semibold text-[#1d1d1f] leading-snug">{item.task}</span>
+                            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                              <span className="bg-white text-[#1d1d1f] px-2.5 py-0.5 rounded-full border border-[#e0e0e0] font-medium">
+                                👤 {assignee}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-full font-bold uppercase text-[9px] ${
+                                prio === "high" ? "bg-red-50 text-red-600 border border-red-200" : "bg-purple-50 text-purple-700 border border-purple-200"
+                              }`}>
+                                {prio}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="shrink-0 text-right flex flex-col gap-0.5">
+                            <span className="text-[10px] font-bold text-[#7a7a7a] uppercase tracking-wider">Due Date</span>
+                            <span className="text-[13px] font-bold text-[#0066cc] bg-blue-50 px-2.5 py-1 rounded-[8px] border border-blue-200">
+                              {item.date || "Not specified"}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <p className="text-xs text-[#7a7a7a] py-4 text-center">No explicit deadlines recorded.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+
+        {/* DECISIONS & TOPICS TAB */}
+        {activeTab === "decisions" && (
+          <motion.div
+            key="decisions"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.2 }}
+            className="grid grid-cols-1 md:grid-cols-2 gap-6"
+          >
+            {/* Key Decisions */}
+            <div className="bg-white border border-[#e0e0e0] rounded-[20px] p-6 flex flex-col gap-4 shadow-sm">
+              <div className="flex items-center justify-between border-b border-[#f0f0f0] pb-3">
+                <div className="flex items-center gap-2.5">
+                  <Lightbulb size={18} className="text-purple-600" />
+                  <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Decisions Made</h3>
+                </div>
+                <span className="bg-purple-50 text-purple-700 border border-purple-200 text-xs font-bold px-2.5 py-0.5 rounded-full">
+                  {decisions.length}
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-3 max-h-[480px] overflow-y-auto pr-1">
+                {decisions.length > 0 ? (
+                  decisions.map((item, idx) => {
+                    const decText = typeof item === "string" ? item : item.decision;
+                    const madeBy = typeof item === "object" ? item.made_by : null;
+                    const impact = typeof item === "object" ? item.impact : null;
+
+                    return (
+                      <div key={idx} className="p-4 rounded-[14px] bg-[#fafafc] border border-[#e0e0e0] flex flex-col gap-2">
+                        <span className="text-[13.5px] font-semibold text-[#1d1d1f] leading-snug">{decText}</span>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] mt-1 font-medium">
+                          {madeBy && (
+                            <span className="bg-white text-[#1d1d1f] px-2.5 py-0.5 rounded-full border border-[#e0e0e0] flex items-center gap-1">
+                              <div className={`w-3.5 h-3.5 rounded-full bg-gradient-to-br ${getAvatarBg(madeBy)} text-white text-[7px] font-bold flex items-center justify-center`}>
+                                {getInitials(madeBy)}
+                              </div>
+                              <span>By: {madeBy}</span>
+                            </span>
+                          )}
+                          {impact && (
+                            <span className="bg-purple-50 text-purple-700 px-2.5 py-0.5 rounded-full border border-purple-200 font-semibold">
+                              🎯 Impact: {impact}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <p className="text-xs text-[#7a7a7a] py-4 text-center">No decisions recorded.</p>
+                )}
+              </div>
+            </div>
+
+            {/* Key Topics */}
+            <div className="bg-white border border-[#e0e0e0] rounded-[20px] p-6 flex flex-col gap-4 shadow-sm">
+              <div className="flex items-center justify-between border-b border-[#f0f0f0] pb-3">
+                <div className="flex items-center gap-2.5">
+                  <Bookmark size={18} className="text-[#0066cc]" />
+                  <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Topics & Key Themes</h3>
+                </div>
+                <span className="bg-blue-50 text-[#0066cc] border border-blue-200 text-xs font-bold px-2.5 py-0.5 rounded-full">
+                  {keyTopics.length}
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-3 max-h-[480px] overflow-y-auto pr-1">
+                {keyTopics.length > 0 ? (
+                  keyTopics.map((item, idx) => {
+                    const topicName = typeof item === "string" ? item : item.topic;
+                    const summary = typeof item === "object" ? item.summary : null;
+
+                    return (
+                      <div key={idx} className="p-4 rounded-[14px] bg-[#fafafc] border border-[#e0e0e0] flex flex-col gap-1.5">
+                        <span className="text-[13.5px] font-semibold text-[#1d1d1f]">{topicName}</span>
+                        {summary && <p className="text-[13px] text-[#7a7a7a] leading-relaxed font-normal">{summary}</p>}
+                      </div>
+                    );
+                  })
+                ) : (
+                  <p className="text-xs text-[#7a7a7a] py-4 text-center">No key topics extracted.</p>
+                )}
+              </div>
+            </div>
+          </motion.div>
+        )}
+
+        {/* RISKS & FOLLOW-UPS TAB */}
+        {activeTab === "risks" && (
+          <motion.div
+            key="risks"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.2 }}
+            className="grid grid-cols-1 md:grid-cols-2 gap-6"
+          >
+            {/* Risks Mentioned Card */}
+            <div className="bg-white border border-[#e0e0e0] rounded-[20px] p-6 flex flex-col gap-4 shadow-sm">
+              <div className="flex items-center justify-between border-b border-[#f0f0f0] pb-3">
+                <div className="flex items-center gap-2.5 text-amber-600">
+                  <Warning size={18} weight="fill" />
+                  <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Risks & Blockers</h3>
+                </div>
+                <span className="bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold px-2.5 py-0.5 rounded-full">
+                  {risks.length}
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-3 max-h-[480px] overflow-y-auto pr-1">
+                {risks.length > 0 ? (
+                  risks.map((item, idx) => {
+                    const riskText = typeof item === "string" ? item : item.risk;
+                    const raisedBy = typeof item === "object" ? item.raised_by : null;
+
+                    return (
+                      <div key={idx} className="p-4 rounded-[14px] bg-amber-50/50 border border-amber-200 flex flex-col gap-1.5">
+                        <span className="text-[13.5px] font-semibold text-[#1d1d1f] leading-snug">{riskText}</span>
+                        {raisedBy && (
+                          <div className="flex items-center gap-1 text-[10px] text-amber-800 font-semibold mt-1">
+                            <span>👤 Raised by: {raisedBy}</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                ) : (
+                  <p className="text-xs text-[#7a7a7a] py-4 text-center">No risks or blockers flagged in discussion.</p>
+                )}
+              </div>
+            </div>
+
+            {/* Follow-ups Card */}
+            <div className="bg-white border border-[#e0e0e0] rounded-[20px] p-6 flex flex-col gap-4 shadow-sm">
+              <div className="flex items-center justify-between border-b border-[#f0f0f0] pb-3">
+                <div className="flex items-center gap-2.5">
+                  <ArrowRight size={18} className="text-[#0066cc]" />
+                  <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Follow-ups Required</h3>
+                </div>
+                <span className="bg-blue-50 text-[#0066cc] border border-blue-200 text-xs font-bold px-2.5 py-0.5 rounded-full">
+                  {followUps.length}
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-3 max-h-[480px] overflow-y-auto pr-1">
+                {followUps.length > 0 ? (
+                  followUps.map((item, idx) => {
+                    const topicText = typeof item === "string" ? item : item.topic || item.item;
+                    const owner = typeof item === "object" ? item.owner || item.responsible : null;
+                    const date = typeof item === "object" ? item.suggested_date : null;
+
+                    return (
+                      <div key={idx} className="p-4 rounded-[14px] bg-[#fafafc] border border-[#e0e0e0] flex flex-col gap-2">
+                        <span className="text-[13.5px] font-semibold text-[#1d1d1f] leading-snug">{topicText}</span>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          {owner && <span className="bg-white text-[#1d1d1f] px-2 py-0.5 rounded-full border border-[#e0e0e0] font-medium">👤 Owner: {owner}</span>}
+                          {date && <span className="bg-white text-[#1d1d1f] px-2 py-0.5 rounded-full border border-[#e0e0e0] font-medium">📅 Target: {date}</span>}
+                        </div>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <p className="text-xs text-[#7a7a7a] py-4 text-center">No follow-ups recorded.</p>
+                )}
+              </div>
+            </div>
+          </motion.div>
+        )}
+
+        {/* TRANSCRIPT & EXPORT TAB */}
+        {activeTab === "transcript" && (
+          <motion.div
+            key="transcript"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.2 }}
+            className="flex flex-col gap-6"
+          >
+            {/* Transcript Card */}
+            <div className="bg-white border border-[#e0e0e0] rounded-[20px] overflow-hidden shadow-sm">
+              <button
+                type="button"
+                onClick={() => setIsTranscriptOpen(!isTranscriptOpen)}
+                className="w-full flex items-center justify-between p-6 hover:bg-[#fafafc] transition-all outline-none"
+              >
+                <div className="flex items-center gap-3">
+                  <List size={20} className="text-[#0066cc]" />
+                  <div className="text-left">
+                    <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Meeting Transcript</h3>
+                    <p className="text-[12px] text-[#7a7a7a]">Full transcribed text with speaker diarization</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 text-[#7a7a7a]">
+                  <span className="text-[13px] font-medium">{isTranscriptOpen ? "Collapse" : "Expand"}</span>
+                  {isTranscriptOpen ? <CaretDown size={16} /> : <CaretRight size={16} />}
+                </div>
+              </button>
+
+              <AnimatePresence>
+                {isTranscriptOpen && (
+                  <motion.div
+                    initial={{ height: 0 }}
+                    animate={{ height: "auto" }}
+                    exit={{ height: 0 }}
+                    transition={{ duration: 0.3, ease: "easeInOut" }}
+                    className="overflow-hidden border-t border-[#e0e0e0]"
+                  >
+                    <div className="p-6 bg-[#fafafc]">
+                      <div className="max-h-96 overflow-y-auto bg-white border border-[#e0e0e0] rounded-[12px] p-5 font-mono text-[13px] leading-relaxed text-[#1d1d1f] whitespace-pre-wrap select-text">
+                        {results.transcript || "No transcript available."}
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {/* Downloads & Calendar Sync Row */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {/* Downloads */}
+              <div className="md:col-span-2 bg-white border border-[#e0e0e0] rounded-[20px] p-6 flex flex-col gap-4 shadow-sm">
+                <div>
+                  <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Available Downloads</h3>
+                  <p className="text-[13px] text-[#7a7a7a]">Download formatted meeting reports for sharing with team members</p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-1">
+                  <a
+                    href="/download/pdf"
+                    className="flex items-center gap-4 p-4 border border-[#e0e0e0] rounded-[16px] hover:border-[#0066cc] hover:bg-[#fafafc] active:scale-[0.98] transition-all group outline-none apple-active-scale"
+                  >
+                    <div className="w-10 h-10 rounded-[12px] bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+                      <FilePdf size={24} weight="fill" />
+                    </div>
+                    <div>
+                      <span className="block text-[14px] font-semibold text-[#1d1d1f]">Download PDF Report</span>
+                      <span className="block text-[11px] text-[#7a7a7a] mt-0.5">Polished executive PDF document</span>
+                    </div>
+                  </a>
+
+                  <a
+                    href="/download/docx"
+                    className="flex items-center gap-4 p-4 border border-[#e0e0e0] rounded-[16px] hover:border-[#0066cc] hover:bg-[#fafafc] active:scale-[0.98] transition-all group outline-none apple-active-scale"
+                  >
+                    <div className="w-10 h-10 rounded-[12px] bg-blue-50 text-[#0066cc] flex items-center justify-center shrink-0">
+                      <FileDoc size={24} weight="fill" />
+                    </div>
+                    <div>
+                      <span className="block text-[14px] font-semibold text-[#1d1d1f]">Download Word Report</span>
+                      <span className="block text-[11px] text-[#7a7a7a] mt-0.5">Editable Word document</span>
+                    </div>
+                  </a>
+                </div>
+              </div>
+
+              {/* Calendar Sync Status */}
+              <div className="bg-white border border-[#e0e0e0] rounded-[20px] p-6 flex flex-col gap-3 shadow-sm">
+                <div className="flex items-center gap-2.5">
+                  <CalendarBlank size={18} className="text-[#0066cc]" />
+                  <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Google Calendar Sync</h3>
+                </div>
+
+                {calendarSyncDetails ? (
+                  <div className="flex flex-col gap-3 text-[13px]">
+                    <span className="font-semibold text-[#1d1d1f] leading-snug">{calendarSyncDetails.message || "Synced successfully."}</span>
+                    {calendarSyncDetails.deadlines_added && calendarSyncDetails.deadlines_added.length > 0 && (
+                      <div className="flex flex-col gap-1">
+                        <span className="text-[10px] font-bold text-[#7a7a7a] uppercase tracking-wider">Synced Deadlines</span>
+                        <ul className="text-[12px] text-[#7a7a7a] list-disc pl-4 font-medium flex flex-col gap-0.5">
+                          {calendarSyncDetails.deadlines_added.map((d, i) => (
+                            <li key={i}>{d}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[13px] text-[#7a7a7a] leading-relaxed font-normal">
+                    Calendar sync status will update automatically once calendar sync step finishes.
+                  </p>
+                )}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
   );
 }
 
@@ -822,7 +1771,7 @@ export default function Extractor() {
         </div>
       </div>
 
-      {/* ── Active Session Results (Bento style) ──────────────── */}
+      {/* ── Active Session Results Workspace ──────────────── */}
       <AnimatePresence>
         {results && (
           <motion.div
