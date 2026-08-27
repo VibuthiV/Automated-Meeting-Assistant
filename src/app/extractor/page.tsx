@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { io, Socket } from "socket.io-client";
+import { io } from "socket.io-client";
 import {
   Rocket,
   UploadSimple,
@@ -26,7 +26,8 @@ import {
   SquaresFour,
   Lightbulb,
   FileText,
-  Quotes
+  Quotes,
+  CalendarBlank
 } from "@phosphor-icons/react";
 import { motion, AnimatePresence } from "motion/react";
 
@@ -76,6 +77,8 @@ interface SyncMessage {
   deadlines_added?: string[];
   actions_added?: string[];
   skipped?: string[];
+  created?: { title: string; date: string; type: string; dry_run?: boolean }[];
+  failed?: { title: string; error: string }[];
 }
 
 interface Results {
@@ -1081,8 +1084,6 @@ function ExtractedInsightsView({
 // ── Main Extractor Page Component ────────────────────────────
 
 export default function Extractor() {
-  const [socket, setSocket] = useState<Socket | null>(null);
-  const [connected, setConnected] = useState(false);
   const [currentMode, setCurrentMode] = useState<"url" | "local">("url");
   const [selectedPlatform, setSelectedPlatform] = useState<"meet" | "zoom" | "teams">("meet");
   const [meetingUrl, setMeetingUrl] = useState("");
@@ -1120,12 +1121,62 @@ export default function Extractor() {
   const fetchFailCountRef = useRef(0);
   const fetchFailLoggedRef = useRef(false);
 
-  const getBackendBaseUrl = () => {
-    if (typeof window !== "undefined" && window.location.port === "3000") {
-      return `${window.location.protocol}//${window.location.hostname}:5000`;
+  const getBackendBaseUrl = () => "";
+
+  const readResponseData = async (response: Response): Promise<{ error?: string }> => {
+    const text = await response.text();
+    if (!text) return {};
+
+    try {
+      return JSON.parse(text) as { error?: string };
+    } catch {
+      return { error: text.trim().slice(0, 300) };
     }
-    return "";
   };
+
+  // Fetch current detailed status with failure tracking.
+  async function fetchStatus() {
+    try {
+      const res = await fetch(`${getBackendBaseUrl()}/status`);
+      if (res.ok) {
+        const data = await res.json();
+        if (fetchFailCountRef.current > 0) {
+          console.log("[Status] Backend reconnected after", fetchFailCountRef.current, "failures");
+        }
+        fetchFailCountRef.current = 0;
+        fetchFailLoggedRef.current = false;
+        setBackendOffline(false);
+
+        setRunning(data.running);
+        setStatus(data.status);
+        setResults(data.results);
+        setHasPdf(data.has_pdf);
+        setHasDocx(data.has_docx);
+        setError(data.error);
+        if (data.timeline) {
+          setTimeline(data.timeline);
+        }
+        if (data.mode) {
+          if (data.mode === "local") {
+            modeSyncLockedRef.current = true;
+            setCurrentMode("local");
+          }
+        }
+      }
+    } catch {
+      fetchFailCountRef.current += 1;
+      const fails = fetchFailCountRef.current;
+      if (!fetchFailLoggedRef.current) {
+        console.warn("[Status] Backend unreachable — will retry with backoff");
+        fetchFailLoggedRef.current = true;
+      } else if (fails % 10 === 0) {
+        console.warn(`[Status] Backend still unreachable (${fails} failures)`);
+      }
+      if (fails >= 5) {
+        setBackendOffline(true);
+      }
+    }
+  }
 
   // Initialize Socket.IO connection
   useEffect(() => {
@@ -1138,16 +1189,15 @@ export default function Extractor() {
       transports: ["polling", "websocket"]
     });
 
-    socketInstance.on("connect", () => {
-      setConnected(true);
-    });
-
-    socketInstance.on("disconnect", () => {
-      setConnected(false);
-    });
-
     // Handle real-time status updates from the pipeline
-    socketInstance.on("status_update", (data: { step: string; message: string; status: "running" | "done" | "error"; title?: string }) => {
+    socketInstance.on("status_update", (data: { step: string; message: string; status: "running" | "done" | "error"; title?: string; data?: SyncMessage }) => {
+      if (data.step === "error" || data.status === "error") {
+        setError(data.message);
+        setRunning(false);
+        setStatus("error");
+        return;
+      }
+
       setRunning(true);
       setTimeline(prev => {
         const currentStep = prev[data.step];
@@ -1165,10 +1215,10 @@ export default function Extractor() {
         return updated;
       });
 
-      // Special parsing for calendar status data
+      // Preserve the structured Notion result sent with the final status update.
       if (data.step === "notion" && data.status === "done") {
-        if (data.message && typeof data.message === "object") {
-          setNotionSyncDetails(data.message as SyncMessage);
+        if (data.data) {
+          setNotionSyncDetails(data.data);
         }
       }
     });
@@ -1212,8 +1262,6 @@ export default function Extractor() {
         if (state.mode === "local") {
           modeSyncLockedRef.current = true;
           setCurrentMode("local");
-        } else if (!modeSyncLockedRef.current) {
-          setCurrentMode("url");
         }
       }
 
@@ -1243,8 +1291,6 @@ export default function Extractor() {
       }, 100);
     });
 
-    setSocket(socketInstance);
-
     return () => {
       socketInstance.disconnect();
     };
@@ -1252,7 +1298,7 @@ export default function Extractor() {
 
   // Fallback polling with exponential backoff when backend is unreachable
   useEffect(() => {
-    let timeoutId: any;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
     let cancelled = false;
 
     const poll = async () => {
@@ -1272,7 +1318,6 @@ export default function Extractor() {
       // Reset failure state when pipeline starts
       fetchFailCountRef.current = 0;
       fetchFailLoggedRef.current = false;
-      setBackendOffline(false);
       poll();
     }
     return () => {
@@ -1280,54 +1325,6 @@ export default function Extractor() {
       if (timeoutId) clearTimeout(timeoutId);
     };
   }, [running]);
-
-  // Fetch current detailed status with failure tracking
-  const fetchStatus = async () => {
-    try {
-      const res = await fetch(`${getBackendBaseUrl()}/status`);
-      if (res.ok) {
-        const data = await res.json();
-        // Backend is back online — reset failure tracking
-        if (fetchFailCountRef.current > 0) {
-          console.log("[Status] Backend reconnected after", fetchFailCountRef.current, "failures");
-        }
-        fetchFailCountRef.current = 0;
-        fetchFailLoggedRef.current = false;
-        setBackendOffline(false);
-
-        setRunning(data.running);
-        setStatus(data.status);
-        setResults(data.results);
-        setHasPdf(data.has_pdf);
-        setHasDocx(data.has_docx);
-        setError(data.error);
-        if (data.timeline) {
-          setTimeline(data.timeline);
-        }
-        if (data.mode) {
-          if (data.mode === "local") {
-            modeSyncLockedRef.current = true;
-            setCurrentMode("local");
-          } else if (!modeSyncLockedRef.current) {
-            setCurrentMode("url");
-          }
-        }
-      }
-    } catch {
-      fetchFailCountRef.current += 1;
-      const fails = fetchFailCountRef.current;
-      // Only log the first failure and every 10th after that
-      if (!fetchFailLoggedRef.current) {
-        console.warn("[Status] Backend unreachable — will retry with backoff");
-        fetchFailLoggedRef.current = true;
-      } else if (fails % 10 === 0) {
-        console.warn(`[Status] Backend still unreachable (${fails} failures)`);
-      }
-      if (fails >= 5) {
-        setBackendOffline(true);
-      }
-    }
-  };
 
   // Auto-detect platform from URL input
   const handleUrlChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1371,7 +1368,7 @@ export default function Extractor() {
           })
         });
 
-        const data = await res.json();
+        const data = await readResponseData(res);
         if (!res.ok) {
           setError(data.error || "Failed to start meeting bot");
           setRunning(false);
@@ -1393,14 +1390,15 @@ export default function Extractor() {
           body: formData
         });
 
-        const data = await res.json();
+        const data = await readResponseData(res);
         if (!res.ok) {
           setError(data.error || "Failed to upload file");
           setRunning(false);
         }
       }
-    } catch (err: any) {
-      setError("Network connection failure: " + err.message);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Unknown request error";
+      setError("Network connection failure: " + message);
       setRunning(false);
     }
   };
@@ -1546,7 +1544,7 @@ export default function Extractor() {
               ) : (
                 <div className="flex flex-col gap-2">
                   <span className="text-[11px] font-semibold text-[#7a7a7a] uppercase tracking-wider">
-                    Audio / Video File
+                    Audio File
                   </span>
                   <div
                     onDragEnter={handleDrag}
@@ -1601,7 +1599,7 @@ export default function Extractor() {
                       key={cat.id}
                       type="button"
                       disabled={running}
-                      onClick={() => setMeetingType(cat.id as any)}
+                      onClick={() => setMeetingType(cat.id as "corporate" | "preplacement" | "academic" | "client" | "auto")}
                       className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-full border text-[12px] font-medium transition-all apple-active-scale ${
                         meetingType === cat.id
                           ? "border-2 border-[#0066cc] bg-[#fafafc] text-[#1d1d1f] font-semibold"
@@ -2119,30 +2117,30 @@ export default function Extractor() {
               <BentoCard>
                 <div className="flex items-center gap-2.5">
                   <NotionLogo size={18} className="text-[#0066cc]" />
-                  <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Google Notion Sync</h3>
+                  <h3 className="text-[17px] font-semibold text-[#1d1d1f] font-display">Notion Sync</h3>
                 </div>
                 
                 {notionSyncDetails ? (
                   <div className="flex flex-col gap-3">
                     <span className="text-[13px] font-semibold text-[#1d1d1f] leading-snug">{notionSyncDetails.message || "Synced successfully."}</span>
                     
-                    {notionSyncDetails.deadlines_added && notionSyncDetails.deadlines_added.length > 0 && (
+                    {notionSyncDetails.created && notionSyncDetails.created.length > 0 && (
                       <div className="flex flex-col gap-1 mt-1">
-                        <span className="text-[10px] font-bold text-[#7a7a7a] uppercase tracking-wider">Synced Deadlines</span>
+                        <span className="text-[10px] font-bold text-[#7a7a7a] uppercase tracking-wider">Synced Items</span>
                         <ul className="text-[13px] text-[#7a7a7a] list-disc pl-4 flex flex-col gap-0.5 font-medium">
-                          {notionSyncDetails.deadlines_added.map((d, i) => (
-                            <li key={i}>{d}</li>
+                          {notionSyncDetails.created.map((item, i) => (
+                            <li key={i}>{item.title} ({item.date})</li>
                           ))}
                         </ul>
                       </div>
                     )}
 
-                    {notionSyncDetails.actions_added && notionSyncDetails.actions_added.length > 0 && (
+                    {notionSyncDetails.failed && notionSyncDetails.failed.length > 0 && (
                       <div className="flex flex-col gap-1 mt-1">
-                        <span className="text-[10px] font-bold text-[#7a7a7a] uppercase tracking-wider">Synced Actions</span>
+                        <span className="text-[10px] font-bold text-[#b42318] uppercase tracking-wider">Failed Items</span>
                         <ul className="text-[13px] text-[#7a7a7a] list-disc pl-4 flex flex-col gap-0.5 font-medium">
-                          {notionSyncDetails.actions_added.map((a, i) => (
-                            <li key={i}>{a}</li>
+                          {notionSyncDetails.failed.map((item, i) => (
+                            <li key={i}>{item.title}: {item.error}</li>
                           ))}
                         </ul>
                       </div>
@@ -2150,7 +2148,7 @@ export default function Extractor() {
                   </div>
                 ) : (
                   <p className="text-[13px] text-[#7a7a7a] leading-relaxed">
-                    Sync status will update once calendar sync finishes at the end of the extraction pipeline.
+                    Sync status will update at the end of the extraction pipeline.
                   </p>
                 )}
               </BentoCard>

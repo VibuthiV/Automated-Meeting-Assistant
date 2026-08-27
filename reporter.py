@@ -310,7 +310,7 @@ def generate_docx(insights, transcript, timestamp):
         h = doc.add_heading('👥 Participants', level=1)
         for run in h.runs:
             run.font.color.rgb = RGBColor(0x06, 0xB6, 0xD4)
-        doc.add_paragraph('  •  '.join(participants))
+        doc.add_paragraph('  •  '.join(str(participant) for participant in participants))
 
     # ── Section: Deadlines ───────────────────────────────────
     deadlines = insights.get('deadlines', [])

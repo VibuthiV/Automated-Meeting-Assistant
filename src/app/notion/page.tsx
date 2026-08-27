@@ -7,9 +7,6 @@ import {
   Key,
   Database
 } from "@phosphor-icons/react/dist/ssr";
-import fs from "fs";
-import path from "path";
-import dotenv from "dotenv";
 
 // Apple Style Card Container
 interface BentoCardProps {
@@ -26,19 +23,8 @@ function BentoCard({ children, className = "" }: BentoCardProps) {
 }
 
 export default function NotionSync() {
-  const envPath = path.join(process.cwd(), ".env");
-  let hasApiKey = false;
-  let hasDbId = false;
-
-  if (fs.existsSync(envPath)) {
-    const envConfig = dotenv.parse(fs.readFileSync(envPath));
-    if (envConfig.NOTION_API_KEY && envConfig.NOTION_API_KEY.trim() !== "") {
-      hasApiKey = true;
-    }
-    if (envConfig.NOTION_DATABASE_ID && envConfig.NOTION_DATABASE_ID.trim() !== "") {
-      hasDbId = true;
-    }
-  }
+  const hasApiKey = Boolean(process.env.NOTION_API_KEY?.trim());
+  const hasDbId = Boolean(process.env.NOTION_DATABASE_ID?.trim());
 
   const steps = [
     {
@@ -59,7 +45,7 @@ export default function NotionSync() {
     },
     {
       title: "Connect Integration to Database",
-      desc: "In your Notion Database, click the ... menu at the top right, go to 'Connections', and search for your integration name to give it access."
+      desc: "Open the Meeting Tasks database, click Share at the top right, open the Connections tab, and add AI meeting extractor. The integration must be connected to this specific database, not only to the workspace."
     }
   ];
 

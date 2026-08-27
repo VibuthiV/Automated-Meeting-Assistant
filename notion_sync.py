@@ -62,7 +62,20 @@ def sync_to_notion(insights, socketio=None, meeting_type='corporate'):
 
     try:
         from notion_client import Client
+        from notion_client.errors import APIResponseError
         notion = Client(auth=api_key)
+        try:
+            database = notion.databases.retrieve(database_id=database_id)
+        except APIResponseError as error:
+            if getattr(error, 'code', '') == 'object_not_found':
+                raise ValueError(
+                    'The configured database was not found or is not shared with '
+                    'the "AI meeting extractor" integration. Open the Meeting Tasks '
+                    'database, choose Share > Connections, add the integration, then '
+                    'copy the database link ID again.'
+                ) from error
+            raise
+        title_property, date_property = _find_database_properties(database)
 
         print(f'[Notion] Connected to Notion API | Meeting type: {meeting_type}')
 
@@ -98,7 +111,7 @@ def sync_to_notion(insights, socketio=None, meeting_type='corporate'):
             date_iso = event_date.strftime('%Y-%m-%d')
 
             properties = {
-                "Meeting name": {
+                title_property: {
                     "title": [
                         {
                             "text": {
@@ -107,12 +120,9 @@ def sync_to_notion(insights, socketio=None, meeting_type='corporate'):
                         }
                     ]
                 },
-                "Date": {
-                    "date": {
-                        "start": date_iso
-                    }
-                }
             }
+            if date_property:
+                properties[date_property] = {"date": {"start": date_iso}}
             
             blocks = [
                 {
@@ -189,7 +199,7 @@ def _select_notion_items(insights: dict, meeting_type: str) -> list:
     
     if meeting_type == 'preplacement':
         company = insights.get('company_name', 'Company')
-        for dl in insights.get('deadlines', []):
+        for dl in _dict_records(insights, 'deadlines'):
             evt_type = dl.get('event_type', 'other').lower().strip()
             task = dl.get('task', 'Placement Event')
             items.append({
@@ -200,7 +210,7 @@ def _select_notion_items(insights: dict, meeting_type: str) -> list:
             })
             
     elif meeting_type == 'academic':
-        for dl in insights.get('assignment_deadlines', []):
+        for dl in _dict_records(insights, 'assignment_deadlines'):
             course = insights.get('course_or_event', '')
             task = dl.get('task', 'Assignment')
             items.append({
@@ -209,7 +219,7 @@ def _select_notion_items(insights: dict, meeting_type: str) -> list:
                 'label':       'Academic',
                 'description': f'Course: {course}\nLecture: {insights.get("lecture_topic","")}',
             })
-        for exam in insights.get('exam_dates', []):
+        for exam in _dict_records(insights, 'exam_dates'):
             topics = ', '.join(exam.get('topics_covered', []))
             items.append({
                 'title':       exam.get('exam_name', 'Exam'),
@@ -220,7 +230,7 @@ def _select_notion_items(insights: dict, meeting_type: str) -> list:
             
     elif meeting_type == 'client':
         client = insights.get('client_name', 'Client')
-        for step in insights.get('agreed_next_steps', []):
+        for step in _dict_records(insights, 'agreed_next_steps'):
             date_str = step.get('date', 'not specified')
             if not date_str or date_str.lower() in ('not specified', 'n/a', 'none', 'unknown', ''):
                 continue
@@ -233,7 +243,7 @@ def _select_notion_items(insights: dict, meeting_type: str) -> list:
             })
             
     else:  # corporate (default)
-        for dl in insights.get('deadlines', []):
+        for dl in _dict_records(insights, 'deadlines'):
             date_str = dl.get('date', 'not specified')
             if not date_str or date_str.lower() in ('not specified', 'n/a', 'none', 'unknown', ''):
                 continue
@@ -243,7 +253,7 @@ def _select_notion_items(insights: dict, meeting_type: str) -> list:
                 'label':       'Deadline',
                 'description': f'Assigned to: {dl.get("assigned_to","Unknown")}',
             })
-        for ai in insights.get('action_items', []):
+        for ai in _dict_records(insights, 'action_items'):
             date_str = ai.get('due_date', 'not specified')
             if not date_str or date_str.lower() in ('not specified', 'n/a', 'none', 'unknown', ''):
                 continue
@@ -276,10 +286,32 @@ def _build_result_message(result):
         return '⚠️ Nothing synced — all items had missing/unparseable dates'
 
 
+def _find_database_properties(database):
+    properties = database.get('properties', {})
+    title_properties = [
+        name for name, value in properties.items()
+        if isinstance(value, dict) and value.get('type') == 'title'
+    ]
+    date_properties = [
+        name for name, value in properties.items()
+        if isinstance(value, dict) and value.get('type') == 'date'
+    ]
+    if not title_properties:
+        raise ValueError('The Notion database must contain a title property.')
+    return title_properties[0], date_properties[0] if date_properties else None
+
+
+def _dict_records(insights, key):
+    records = insights.get(key, [])
+    if not isinstance(records, list):
+        return []
+    return [record for record in records if isinstance(record, dict)]
+
+
 def _parse_date(date_str):
     if not date_str:
         return None
-    cleaned = date_str.strip()
+    cleaned = str(date_str).strip()
     if cleaned.lower() in ('unknown', 'n/a', 'tbd', 'none', 'not specified', ''):
         return None
 

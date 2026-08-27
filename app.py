@@ -46,8 +46,21 @@ def add_cors_headers(response):
         response.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
     return response
 
+
+@app.errorhandler(500)
+def handle_unexpected_error(error):
+    """Return API errors as JSON so the frontend can display the real cause."""
+    import traceback
+    traceback.print_exc()
+    return jsonify({'error': f'Internal server error: {str(error)}'}), 500
+
 # Socket.IO with native threading for async support on Windows
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
+socketio = SocketIO(
+    app,
+    cors_allowed_origins="*",
+    async_mode='threading',
+    manage_session=False,
+)
 
 # ── Global State (single user, no database) ──────────────────
 bot_state = {

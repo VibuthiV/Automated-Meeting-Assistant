@@ -610,7 +610,13 @@ def run_local_pipeline(file_path, socketio, bot_state, language='auto',
 
         from transcriber import transcribe_audio
         transcript_data = transcribe_audio(file_path, language=language, socketio=socketio)
+        transcription_error = transcript_data.get('error')
+        if transcription_error:
+            raise RuntimeError(transcription_error)
+
         transcript = transcript_data.get('text', '')
+        if not transcript.strip() or transcript.startswith('[No speech detected'):
+            raise RuntimeError('No speech was detected in the uploaded audio file.')
         word_timestamps = transcript_data.get('word_timestamps', [])
         language_detected = transcript_data.get('language_detected', 'unknown')
 
@@ -670,6 +676,11 @@ def run_local_pipeline(file_path, socketio, bot_state, language='auto',
 
         from extractor import extract_insights, translate_insights
         insights = extract_insights(final_transcript, meeting_type=meeting_type)
+
+        if _extraction_failed(insights):
+            raise RuntimeError(
+                insights.get('meeting_summary', 'Insight extraction failed.')
+            )
 
         # If language is not English, translate results back to English
         if language_detected and language_detected != 'en' and language_detected != 'unknown':
@@ -780,3 +791,11 @@ def run_local_pipeline(file_path, socketio, bot_state, language='auto',
             'status': 'error',
         })
         socketio.emit('bot_error', {'error': error_msg})
+
+
+def _extraction_failed(insights):
+    """Identify the empty fallback returned when every LLM request failed."""
+    if not isinstance(insights, dict):
+        return True
+    summary = str(insights.get('meeting_summary', '')).lower()
+    return summary.startswith('extraction failed')

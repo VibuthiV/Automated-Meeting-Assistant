@@ -310,6 +310,7 @@ def transcribe_audio(audio_path, language='auto', socketio=None):
             'word_timestamps': word_timestamps,
             'language_detected': detected_lang,
             'segments': result.get('segments', []),
+            'error': None,
         }
 
     except Exception as e:
@@ -330,6 +331,7 @@ def transcribe_audio(audio_path, language='auto', socketio=None):
             'word_timestamps': [],
             'language_detected': 'unknown',
             'segments': [],
+            'error': error_msg,
         }
 
 

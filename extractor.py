@@ -496,6 +496,7 @@ def extract_insights(transcript: str, meeting_type: str = 'corporate') -> dict:
     # Merge if multiple chunks
     merged = _merge_chunked_insights(all_insights, meeting_type) \
              if len(all_insights) > 1 else all_insights[0]
+    merged = _sanitize_insight_lists(merged)
 
     # Post-processing pipeline
     if meeting_type == 'corporate':
@@ -870,10 +871,12 @@ def _deduplicate(insights: dict) -> dict:
     seen_participants = set()
     unique_participants = []
     for p in insights.get('participants', []):
-        p_lower = str(p).lower().strip()
+        if not isinstance(p, str):
+            continue
+        p_lower = p.lower().strip()
         if p_lower and p_lower not in seen_participants:
             seen_participants.add(p_lower)
-            unique_participants.append(p)
+            unique_participants.append(p.strip())
     insights['participants'] = unique_participants
 
     return insights
@@ -940,7 +943,7 @@ def _parse_date_str(date_str: str, today_str: str) -> str:
     if not date_str:
         return date_str
 
-    cleaned = date_str.strip().lower()
+    cleaned = str(date_str).strip().lower()
     skip = {'not specified', 'n/a', 'tbd', 'none', 'unknown', ''}
     if cleaned in skip:
         return 'not specified'
@@ -1205,4 +1208,20 @@ def _normalize_dates_flexible(insights: dict, today: str) -> dict:
             for field in date_fields:
                 if field in item:
                     item[field] = _parse_date_str(item[field], today)
+    return insights
+
+
+def _sanitize_insight_lists(insights: dict) -> dict:
+    """Discard malformed LLM list entries before structured post-processing."""
+    object_sections = (
+        'deadlines', 'action_items', 'follow_ups', 'decisions',
+        'key_topics', 'risks_mentioned', 'assignment_deadlines',
+        'exam_dates', 'agreed_next_steps',
+    )
+    for section in object_sections:
+        value = insights.get(section)
+        if isinstance(value, list):
+            insights[section] = [item for item in value if isinstance(item, dict)]
+        elif value is not None:
+            insights[section] = []
     return insights
